@@ -35,6 +35,32 @@ to Lake as the `BeamTest` library. The rest of [tests](../tests) contains shell 
 entrypoints, scenario scripts, interactive golden inputs, fixture projects, and shared test helper
 scripts.
 
+### Agent plugin packaging
+
+With Codex CLI `0.172.0`, Claude Code `2.1.332`, and Antigravity CLI `1.5.20` installed, run
+`python3 tests/test-agent-plugins.py` on Linux or macOS. Use `--clients codex`, `--clients claude`,
+or `--clients agy` to test a subset. This opt-in check is separate from CI because it requires
+those third-party client executables.
+
+The test stages the full tracked repository tree (`git ls-files`) into a temporary package and
+installs it in private client homes using an allowlisted child environment so client caches,
+SQLite databases, and logs stay inside the fixture. For each client it checks manifest validation
+(allowing only the expected repo-root `AGENTS.md` warning in `agy plugin validate --json`),
+cached skill-file byte equality, one MCP registration, and mock MCP server startup across two
+project directories (`codex app-server --stdio` and `claude mcp list` verify project-directory
+`cwd`; `agy acp --stdio` verifies installed-plugin-directory `cwd`). Its mock MCP executable comes
+first on a private `PATH`; it never launches Beam or Lean and sends no model requests. This checks
+packaging and launch context, not interactive Claude sessions, Lean proof execution, or native
+Windows client behavior.
+
+Codex and Claude declare `mcpServers` inline inside `.codex-plugin/plugin.json` and
+`.claude-plugin/plugin.json` with `cwd` unset (avoiding a repo-root `.mcp.json` that would register
+as a project config in this checkout); Antigravity uses `.antigravity-plugin/plugin.json` with
+root `mcp_config.json`. Codex's portable Agent Plugins format currently defaults `cwd` to the
+plugin cache and restricts it to plugin-owned directories, so it does not preserve project-based
+Elan selection. When changing manifest formats, repeat the launch test rather than relying only on
+JSON validation.
+
 When a test copies `tests/save_olean_project`, it excludes the fixture's untracked `.beam`
 directory. That directory may contain large machine-local runtime bundles from an earlier run; it
 is cache state, not fixture input, and copying it can hide cold-start behavior or exhaust disk
