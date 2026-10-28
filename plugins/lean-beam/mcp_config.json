@@ -1,0 +1,7 @@
+{
+  "mcpServers": {
+    "lean-beam": {
+      "command": "lean-beam-mcp"
+    }
+  }
+}

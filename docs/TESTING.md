@@ -35,6 +35,46 @@ to Lake as the `BeamTest` library. The rest of [tests](../tests) contains shell 
 entrypoints, scenario scripts, interactive golden inputs, fixture projects, and shared test helper
 scripts.
 
+### Agent plugin packaging
+
+With Codex CLI `0.177.4`, Claude Code `2.1.349`, and Antigravity CLI `1.5.32` installed, run
+`python3 tests/test-agent-plugins.py` on Linux or macOS. Use `--clients codex`, `--clients claude`,
+or `--clients agy` to test a subset. This opt-in check is separate from CI because it requires
+those third-party client executables (and Antigravity's `session/new` check requires network/auth
+access in the host environment).
+
+The CI check `python3 tests/test-plugin-package.py` verifies `plugins/lean-beam/` manifest
+consistency, marketplace paths, unset `cwd`, Codex `env_vars` (`ELAN_TOOLCHAIN`, `ELAN_HOME`),
+tracked-tree cleanliness (`git ls-files`, ignoring untracked local tool files such as `.mcp.json`),
+icon constraints when present, and byte-identical mirroring of `skills/lean-beam/`. All three client
+manifests share one semver `version` (`>= Beam.Version.projectVersion`); bump the shared plugin
+manifest `version` (for example `0.2.0` → `0.2.1`) when shipping skill, manifest, or asset updates
+between Beam runtime releases so cached Claude Code installs pick up the update.
+
+The opt-in test copies the files listed by `git ls-files` into a temporary package. It installs
+that package in private client homes and marks only its two empty test projects as trusted in
+the temporary Claude Code home so `claude mcp list` can start the plugin server.
+
+It checks the Claude and Antigravity manifests, compares installed skills byte for byte, and
+checks that the package excludes project files such as `AGENTS.md`, `CLAUDE.md`, and
+`lean-toolchain`. Each client should register one MCP server. The test verifies both the launch
+directory and forwarded `ELAN_TOOLCHAIN`/`ELAN_HOME` variables from both projects using
+`codex app-server --stdio`, `claude mcp list`, and `agy acp --stdio`. A mock `lean-beam-mcp` comes
+first on a private `PATH`. The test makes no model requests and leaves interactive Claude sessions,
+proof execution, and native Windows clients outside its scope.
+
+Before submitting to Claude’s public directory, run
+`claude plugin validate --strict --profile directory plugins/lean-beam`. Directory validation
+requires a square listing icon (locked at first portal submission) and declared `network.hosts`.
+Repository installation works without them.
+
+Codex and Claude declare `mcpServers` inline inside `plugins/lean-beam/.codex-plugin/plugin.json`
+and `plugins/lean-beam/.claude-plugin/plugin.json` with `cwd` unset; Antigravity uses
+`plugins/lean-beam/.antigravity-plugin/plugin.json` with `plugins/lean-beam/mcp_config.json`.
+Codex's portable Agent Plugins format currently defaults `cwd` to the plugin cache and restricts
+it to plugin-owned directories, so it does not preserve project-based Elan selection. When changing
+manifest formats, repeat the launch test rather than relying only on JSON validation.
+
 When a test copies `tests/save_olean_project`, it excludes the fixture's untracked `.beam`
 directory. That directory may contain large machine-local runtime bundles from an earlier run; it
 is cache state, not fixture input, and copying it can hide cold-start behavior or exhaust disk
