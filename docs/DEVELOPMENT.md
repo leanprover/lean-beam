@@ -105,6 +105,8 @@ include those files when reporting installation size.
 - README is for humans who want to understand and use the project
 - [docs/SETUP.md](SETUP.md) is the canonical user path for install, supported toolchains, first CLI
   use, MCP setup, installer locations, and offline notes
+- [docs/MAINTENANCE.md](MAINTENANCE.md) owns upgrade, toolchain-change, session-recovery, and
+  pruning procedures for existing installations
 - [docs/TOOLCHAIN_BUNDLING.md](TOOLCHAIN_BUNDLING.md) owns the release-builder commands, packaged
   layouts, and installation record contract
 - [docs/STATUS.md](STATUS.md) is the public beta scope, limitation, and direction summary
