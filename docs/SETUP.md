@@ -726,17 +726,21 @@ Use this section only when your editor or agent client speaks MCP. The ordinary 
 workflow does not require MCP.
 
 Both installation paths provide the experimental stdio MCP server as `lean-beam-mcp`.
-The checkout installer can register its server automatically for Codex, Claude Code, Mistral Vibe,
-or Antigravity (`agy`).
-For Antigravity, the installer updates `~/.gemini/config/mcp_config.json` directly.
-For Mistral Vibe, the installer edits `~/.vibe/config.toml` directly: it replaces any existing `lean-beam` entry in
-`[[mcp_servers]]`, removes Vibe's default empty `mcp_servers = []` line (TOML forbids extending an
-inline array with `[[mcp_servers]]` tables), and leaves other entries untouched. If the config
-holds other servers as inline `mcp_servers = [...]` entries, the installer refuses; move those
-entries to `[[mcp_servers]]` tables first. For OpenCode, the installer prints the
-`opencode mcp add` values to use manually. Pi Agent does not support MCP; install its skill with
-`--pi`. Codex registration also sets `supports_parallel_tool_calls = true` on the `lean-beam`
-server entry so Codex can keep independent Lean probes in flight concurrently.
+The checkout installer can register its server automatically for Codex, Claude Code, or Antigravity
+(`agy`).
+
+Claude Code registration uses the CLI's user scope. If removing or adding the entry fails, the
+installer restores the original user config. When `CLAUDE_CONFIG_DIR` is set, the installer
+refuses registration before asking for write approval, even if `--claude-mcp-config` is supplied.
+Unset `CLAUDE_CONFIG_DIR` to register in the selected `.claude.json`, or use the manual Claude Code
+command below in the environment that selects your Claude Code home.
+
+For Antigravity, the installer updates `~/.gemini/config/mcp_config.json` directly (see
+[Antigravity (`agy`)](#antigravity-agy) below). For OpenCode and Mistral Vibe, the installer prints
+the manual registration values (`opencode mcp add` or the `[[mcp_servers]]` TOML entry for
+`~/.vibe/config.toml`) rather than editing their configs directly. Pi Agent does not support MCP;
+install its skill with `--pi`. Codex registration sets `supports_parallel_tool_calls = true` on the
+`lean-beam` server entry so Codex can keep independent Lean probes in flight concurrently.
 
 The server prefers stateless MCP `2026-07-28` and also accepts the initialization-based
 `2025-11-25` lifecycle while clients migrate. This is automatic: modern clients can discover the
@@ -1224,7 +1228,6 @@ is managed by that toolchain's distributor.
 | OpenCode skill home | `${XDG_CONFIG_HOME:-$HOME/.config}/opencode/skills` | derived from the OpenCode config directory |
 | Mistral Vibe home | `$HOME/.vibe` | interactive `change`, `VIBE_HOME`, or `--vibe-home` |
 | Mistral Vibe skill home | `$HOME/.vibe/skills` | derived from the Mistral Vibe home |
-| Mistral Vibe MCP config | `$HOME/.vibe/config.toml` | derived from the Mistral Vibe home |
 | Antigravity home | `$HOME` | interactive `change`, `BEAM_AGY_HOME`, or `--agy-home` |
 | Antigravity skill home | `$HOME/.gemini/config/skills` | derived from the Antigravity home |
 | Antigravity MCP config | `$HOME/.gemini/config/mcp_config.json` | derived from the Antigravity home |
@@ -1234,7 +1237,7 @@ For sandboxed config locations, pass the target paths explicitly:
 ```bash
 ./scripts/install-beam.sh --codex-mcp --codex-home /path/to/sandbox/.codex
 ./scripts/install-beam.sh --claude-mcp --claude-mcp-config /path/to/sandbox/.claude.json
-./scripts/install-beam.sh --vibe-mcp --vibe-home /path/to/sandbox/.vibe
+./scripts/install-beam.sh --vibe --vibe-home /path/to/sandbox/.vibe
 ./scripts/install-beam.sh --agy-mcp --agy-home /path/to/sandbox
 ```
 

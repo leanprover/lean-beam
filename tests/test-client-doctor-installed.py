@@ -43,7 +43,7 @@ for name, client in clients.items():
     assert "skill.readable" in findings, (name, client)
     assert client["skill"] == "checked", (name, client)
     assert not any(f["status"] in ["error", "unknown"] for f in client["findings"]), client
-    if name in ["codex", "claude", "vibe", "agy"]:
+    if name in ["codex", "claude", "agy"]:
         assert {"launch.file", "runtime.metadata"} <= findings, (name, client)
     elif name == "pi":
         assert "mcp.notApplicable" in findings, client
@@ -55,6 +55,6 @@ assert any(source["path"] == str(opencode_home / "skills/lean-beam/SKILL.md")
            and source["state"] == "ok" for source in clients["opencode"]["sources"]), clients["opencode"]
 text = subprocess.run([str(cli), "doctor", "clients"], cwd=workspace,
                       text=True, capture_output=True, timeout=15, check=True).stdout
-assert "0 errors, 0 unverified checks, 0 recommendations, 1 setup reminder." in text, text
+assert "0 errors, 0 unverified checks, 0 recommendations, 2 setup reminders." in text, text
 assert snapshot() == before, "installed doctor modified files or created state"
-print("Installed doctor: six skills and four installer registrations checked; files unchanged.")
+print("Installed doctor: six skills and three installer registrations checked; files unchanged.")

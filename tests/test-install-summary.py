@@ -64,15 +64,16 @@ bin_home="$HOME/bin"
         output = self.summary('''
 installed_skill_targets=("Codex: fixture" "Claude Code: fixture" "Pi Agent: fixture"
                          "OpenCode: fixture" "Mistral Vibe: fixture" "Antigravity: fixture")
-registered_mcp_targets=("Codex: lean-beam" "Claude Code: lean-beam" "Mistral Vibe: lean-beam"
-                        "Antigravity: lean-beam")
-manual_mcp_targets=("OpenCode: lean-beam")
+registered_mcp_targets=("Codex: lean-beam" "Claude Code: lean-beam" "Antigravity: lean-beam")
+manual_mcp_targets=("OpenCode: lean-beam" "Mistral Vibe: lean-beam")
 ''')
-        self.assertEqual(output.count("MCP: registered this run"), 4)
+        self.assertEqual(output.count("MCP: registered this run"), 3)
         self.assertEqual(output.count("skills: lean-beam installed this run"), 6)
         self.assertIn("MCP: opencode mcp add shown this run", output)
+        self.assertIn("MCP: manual config snippet shown this run", output)
         self.assertIn("MCP: unsupported", output)
         self.assertNotIn("--codex-mcp", output)
+        self.assertNotIn("--vibe-mcp", output)
         self.assertNotIn("--agy-mcp", output)
 
     def test_agy_noop_reports_already_registered(self):
