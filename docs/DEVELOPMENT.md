@@ -1093,9 +1093,9 @@ superseded stable points use local qualification.
 inclusion of the pinned default, and rejection of every unpinned RC. It emits the validated entries
 as a JSON array for the compatibility matrix; the workflow does not maintain another version list.
 
-The remaining shim spans the supported stable releases, 4.37 RC, and pinned nightly development
-target. Re-check it when those targets change and delete obsolete compatibility code rather than
-preserving stale branches.
+The remaining shim spans the supported release lines and pinned nightly development target.
+Re-check it when those targets change and delete obsolete compatibility code rather than preserving
+stale branches.
 
 - `Beam/Broker/LakeSave.lean`: `mkModuleOutputDescrsCompat` selects the supported Lake output
   descriptor for generated C: 4.34–4.35 require `c`, while 4.36+ and nightly-2026-10-13 use
@@ -1251,8 +1251,3 @@ generation replacement, and cleanup after provenance becomes unusable in both pr
 ## Process
 
 For commit, PR, and author identity guidance, see [CONTRIBUTING.md](../CONTRIBUTING.md).
-
-## Output contract follow-ups
-
-See [the output contract follow-up checklist](OUTPUT_CONTRACT_FOLLOWUPS.md) for the planned typed
-payload, diagnostic provenance, resource ownership, and agent-recovery work after #373.

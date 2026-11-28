@@ -183,12 +183,6 @@ project runtimes. No separate library setup is required.
 The agent flags install the bundled Lean skill into the corresponding agent home. Rocq goal
 probes and the Rocq skill are installed separately from the frozen [rocq-beam](https://github.com/ejgallego/rocq-beam) project.
 
-If you previously installed the Rocq skill with `--rocq-skill`, move that agent home's
-`skills/rocq-beam` directory aside before installing from `rocq-beam`. The old copy uses a
-`.lean-beam-skill` ownership marker; the standalone installer requires `.rocq-beam-skill` and
-refuses to overwrite the old directory. Install the standalone Rocq skill for the same agent,
-then restart active agent sessions so they load the new `rocq-beam` commands.
-
 The installer requires `elan` on `PATH`. Make sure `~/.local/bin` is on `PATH` before using the
 installed wrappers directly.
 
@@ -197,10 +191,13 @@ installed wrappers directly.
 This section describes toolchain selection for checkout installations. Bundled Beam uses its
 [containing Lean installation](#use-beam-bundled-with-lean).
 
-The supported Lean release window is 4.34–4.37, including exact patch and release candidate
-versions. Beam builds a separate runtime for the exact Lean version each project uses. For a
-project outside this window, use a Beam revision that supports its existing toolchain. See
-[Compatibility](COMPATIBILITY.md) for the support policy.
+The current supported Lean release window and default toolchain live in
+[`compatible-lean-release-lines`](../compatible-lean-release-lines),
+[`lean-toolchain`](../lean-toolchain), and [Compatibility Policy](COMPATIBILITY.md#current-targets),
+including exact patch and release candidate versions. Beam builds a separate runtime for the exact
+Lean version each project uses. For a project outside that window, use a Beam revision that
+supports its existing toolchain. Keep the project's `lean-toolchain` and dependency pins unchanged
+unless upgrading the project itself is the task.
 
 The **Suggested Lean versions** list shows local compatible SDKs, the targets active in Beam,
 and supported versions available to download. Press Enter at **Build Beam for** to use the

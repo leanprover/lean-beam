@@ -189,11 +189,13 @@ client protocol.
 
 - Lean plugin loading currently depends on `-Dexperimental.module=true`.
 - Lean plugin loading is toolchain-keyed, not toolchain-agnostic.
-- The supported Lean release window is 4.34–4.37; the repository defaults to the 4.37.0-rc1
-  release candidate. Lean 4.28–4.33 are no longer supported.
+- Supported Lean release lines live in
+  [compatible-lean-release-lines](../compatible-lean-release-lines), exact CI-validated releases in
+  [validated-lean-toolchains](../validated-lean-toolchains), and the repository default in
+  [lean-toolchain](../lean-toolchain); see [Compatibility Policy](COMPATIBILITY.md#current-targets)
+  for current targets and retired-version rationale.
 - Exact CI-validated toolchains use the latest stable point of each supported stable line plus
-  the pinned RC before its stable release, as listed in
-  [validated-lean-toolchains](../validated-lean-toolchains). Canonical RC and patch variants from
+  the pinned RC before its stable release. Canonical RC and patch variants from
   [compatible-lean-release-lines](../compatible-lean-release-lines) are admitted separately and
   must build and pass a local plugin load/elaboration probe for their exact fingerprint.
   See the [CI map](TESTING.md#ci-map) for Linux coverage and the configurable macOS layout.
@@ -483,32 +485,28 @@ Near-term work is mostly about hardening and simplifying:
 
 ### Lean Support Window
 
-The supported window is 4.34–4.37. Lean 4.33 is retired because its module writer can miss
-late output errors before Beam copies the generated artifact. The validated 4.34.1 producer
-checks stream failure after close. This correctness improvement satisfies the
-[minimum-version change rule](COMPATIBILITY.md#change-rule), which requires a benefit beyond
-reduced CI time. Raising the minimum to 4.34 removes no existing production compatibility adapter.
-Lean 4.34 and 4.35 still require the generated-C descriptor adapter in
-`Beam/Broker/LakeSave.lean`. Its selection happens during elaboration, so removing it would not
-eliminate per-request dispatch. That cleanup does not justify retiring the supported stable
-releases.
+Current supported release lines, the repository default, and minimum-version rationale live in
+[Compatibility Policy](COMPATIBILITY.md#current-targets) and the toolchain registries.
 
-The 4.36 default already receives upstream [timer/signal fixes](https://github.com/leanprover/lean4/pull/15523),
-[type-class cache restoration fixes](https://github.com/leanprover/lean4/pull/15355), and the
-[UTF-8 conversion leak fix](https://github.com/leanprover/lean4/pull/15654) without retiring older
-targets. Next opportunities are:
-
-- use [`lake samply`](https://github.com/leanprover/lean4/pull/12545) for native executable profiles
-  with demangled Lean names; this developer workflow does not require a higher product minimum
-- evaluate [`String.fromUTF8Lossy`](https://github.com/leanprover/lean4/pull/15651) for preserving
-  readable subprocess stderr around invalid UTF-8 bytes; direct adoption needs a 4.36 minimum,
-  and this diagnostic improvement alone does not justify dropping the stable targets
-- preserve the distinct-compiler coverage in `tests/save_olean_project` before reducing support to
+- Lean 4.34 and 4.35 still require the generated-C descriptor adapter in
+  `Beam/Broker/LakeSave.lean`. Its selection happens during elaboration, so removing it would not
+  eliminate per-request dispatch and does not justify retiring those stable releases under the
+  [minimum-version change rule](COMPATIBILITY.md#change-rule).
+- Lean 4.36+ already includes upstream [timer/signal fixes](https://github.com/leanprover/lean4/pull/15523),
+  [type-class cache restoration fixes](https://github.com/leanprover/lean4/pull/15355), and the
+  [UTF-8 conversion leak fix](https://github.com/leanprover/lean4/pull/15654) without retiring older
+  targets.
+- [`lake samply`](https://github.com/leanprover/lean4/pull/12545) can be used for native executable
+  profiles with demangled Lean names without raising the product minimum.
+- Evaluating [`String.fromUTF8Lossy`](https://github.com/leanprover/lean4/pull/15651) for preserving
+  readable subprocess stderr around invalid UTF-8 bytes needs a 4.36 minimum; that diagnostic
+  improvement alone does not justify dropping older supported releases.
+- Preserve the distinct-compiler coverage in `tests/save_olean_project` before reducing support to
   a single release line; custom, nightly, and rebuilt toolchains still need exact fingerprints and
-  target-specific Lake helpers
+  target-specific Lake helpers.
 
-Signal watcher teardown is an independent cleanup: `Signal.stop` already releases its pending
-promise on 4.34–4.35, despite their stale API documentation. See the
+Signal watcher teardown is independent of the minimum version: `Signal.stop` already releases its
+pending promise on 4.34–4.35, despite their stale API documentation. See the
 [compatibility notes](DEVELOPMENT.md#lean-compatibility-shims) and the watcher lifecycle regression
 in `tests/test-interrupt-watcher.py`. The process I/O APIs do not provide cancellable synchronous
 pipe reads, so bounded stderr draining and process cleanup remain necessary.

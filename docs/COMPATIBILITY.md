@@ -54,7 +54,7 @@ A Lean release line is the canonical `major.minor` family recorded in
 - Module saves publish the `.ir.sig` companion and its Lake output descriptor on every supported
   toolchain. The internal module-save request requires an IR signature output path. Save traces
   use Lake's full `ModulePreSetup.trace` directly. Lake 4.34–4.35 require the C output descriptor;
-  4.36 and current nightly SDKs use optional `ModuleOutputDescrs.c?`. Beam supplies the generated C
+  4.36+ and current nightly SDKs use optional `ModuleOutputDescrs.c?`. Beam supplies the generated C
   descriptor on both shapes.
 - `Lean.Lsp.VersionedTextDocumentIdentifier` uses positional construction and matching across
   the `version?` → `version` field rename in
