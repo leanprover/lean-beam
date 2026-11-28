@@ -220,6 +220,7 @@ input_text = sys.argv[4]
 cmd = ["bash", "scripts/install-beam.sh", *sys.argv[5:]]
 env = os.environ.copy()
 env["HOME"] = install_home
+env["ELAN_HOME"] = os.path.join(install_home, ".elan")
 env["BEAM_INSTALL_ROOT"] = install_root
 
 master, slave = pty.openpty()

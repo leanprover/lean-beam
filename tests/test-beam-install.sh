@@ -255,7 +255,7 @@ run_install_from_source() {
   preseed_elan_home "$HOME/.elan" ${validated_toolchains[@]+"${validated_toolchains[@]}"}
   (
     cd "$source_checkout"
-    bash scripts/install-beam.sh --dont-ask "$@" > /dev/null
+    ELAN_HOME="$HOME/.elan" bash scripts/install-beam.sh --dont-ask "$@" > /dev/null
   )
 }
 
@@ -901,7 +901,7 @@ if ! beam_install_run_interactive_from_source "$interactive_transcript" "$intera
   cat "$interactive_transcript" >&2
   exit 1
 fi
-assert_contains "$interactive_transcript" 'Prebuild toolchains'
+assert_contains "$interactive_transcript" 'Build Beam for'
 assert_contains "$interactive_transcript" 'Lean agent skill targets to install'
 assert_contains "$interactive_transcript" 'MCP clients'
 assert_contains "$interactive_transcript" 'commands'
@@ -1071,7 +1071,7 @@ remove_tmp_file "$interactive_agy_transcript"
 printf '[%s] installer admission and interactive plans finished in %ss\n' \
   "$BEAM_TEST_SUITE" "$(( $(date +%s) - install_admission_start ))"
 
-run_step "install default runtime" run_install_from_source
+run_step "install one explicitly selected runtime" run_install_from_source --toolchain "$toolchain"
 expected_source_commit="$(git -C "$source_checkout" rev-parse HEAD 2>/dev/null || true)"
 install_layout_json="$(cd "$source_checkout" && ./.lake/build/bin/beam-install-runtime layout)"
 run_step "installer client adapter regressions" python3 tests/test-install-client-adapters.py \

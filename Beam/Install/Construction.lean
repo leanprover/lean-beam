@@ -4,8 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Beam.Installation.Manifest
-import Beam.Install.Checksum
+import Beam.Install.Generation
 import Beam.Install.TargetBuild
 import Beam.CompilerRevision
 
@@ -16,12 +15,8 @@ namespace Beam.Install.Construction
 private def require (condition : Bool) (message : String) : IO Unit :=
   unless condition do throw <| IO.userError message
 
-/-- Hash the complete record with a blank digest: relationships and provenance participate too. -/
-private def generationWith (hashes : Checksum.Context) (manifest : InstallManifest) : IO String := do
-  hashes.textHash ((toJson { manifest with payloadHash := "" }).pretty ++ "\n")
-
 def generation (manifest : InstallManifest) : IO String := do
-  generationWith (← Checksum.select) manifest
+  Generation.digest (← Checksum.select) manifest
 
 private partial def files (root directory : System.FilePath) : IO (Array System.FilePath) := do
   let mut result := #[]
@@ -63,7 +58,7 @@ private def finalizeWith (hashes : Checksum.Context) (root : System.FilePath) (s
   let manifest : InstallManifest := {
     schemaVersion := installManifestSchemaVersion, payloadHash := "", sourceCommit, components, artifacts
   }
-  let manifest := { manifest with payloadHash := ← generationWith hashes manifest }
+  let manifest := { manifest with payloadHash := ← Generation.digest hashes manifest }
   IO.FS.writeFile (root / "manifest.json") ((toJson manifest).pretty ++ "\n")
   pure manifest
 
@@ -75,7 +70,7 @@ def finalize (root : System.FilePath) (sourceCommit : Option String)
 def verify (root : System.FilePath) : IO InstallManifest := do
   let hashes ← Checksum.select
   let manifest ← readInstallManifest (root / "manifest.json")
-  require ((← generationWith hashes manifest) == manifest.payloadHash) "installation record changed after construction"
+  require ((← Generation.digest hashes manifest) == manifest.payloadHash) "installation record changed after construction"
   let actual ← inventory hashes root
   require (actual == manifest.artifacts) "installation files differ from the published inventory"
   checkTargets root manifest.components
@@ -119,13 +114,37 @@ following them, so the toolchain is never touched. -/
 def discardBuildDirectory (buildDir : System.FilePath) : IO Unit := do
   if ← buildDir.pathExists then IO.FS.removeDirAll buildDir
 
+private def fingerprintTarget (toolchain : String) (allowDownload : Bool) :
+    IO (ToolchainFingerprint × System.FilePath) := do
+  let fingerprint ← toolchainFingerprint toolchain allowDownload
+  let lean ← Beam.resolveExistingPath <| System.FilePath.mk fingerprint.leanPrefix / "bin" /
+    (if System.Platform.isWindows then "lean.exe" else "lean")
+  pure (fingerprint, lean)
+
+/-- Verify the recorded SDK identities without installing toolchains or building artifacts. -/
+def fingerprintRetainedTargets (targets : Array Beam.Installation.Target) :
+    IO (List (String × (ToolchainFingerprint × System.FilePath))) :=
+  targets.toList.mapM fun target => do
+    let (fingerprint, lean) ← fingerprintTarget target.toolchain false
+    unless Beam.sameCanonicalPath lean target.lean &&
+        fingerprint.compilerRevision == target.compilerRevision do
+      throw <| IO.userError <|
+        s!"Active Lean target {target.toolchain} changed since installation. Restore its SDK or rebuild " ++
+        "explicitly with --toolchain or --custom-toolchain and include every target you want to keep."
+    pure (target.toolchain, (fingerprint, lean))
+
 /-- Explicit installer work: build each target, copy its outputs into staging, qualify the staged
 copies, then publish one record. Each target is built from scratch in a temporary directory; only
 Lake's own artifact cache can make a rebuild cheaper. -/
 def construct (source frontendSdk root : System.FilePath) (sourceCommit : Option String)
-    (toolchains : List String) : IO InstallManifest := do
+    (toolchains : List String) (downloadToolchains : List String := [])
+    (retainedTargets : Array Beam.Installation.Target := #[]) : IO InstallManifest := do
   require (!toolchains.isEmpty) "installation construction requires at least one target"
   require (!(← (root / "manifest.json").pathExists)) "refusing to extend a published installation"
+  for target in retainedTargets do
+    require (toolchains.contains target.toolchain) s!"missing retained Lean target: {target.toolchain}"
+  -- Recheck even after frontend bootstrap, then use these same fingerprints for construction.
+  let retained ← fingerprintRetainedTargets retainedTargets
   let work := root / constructionDirName
   -- Construction owns this directory because it created it: any existing entry, including a link,
   -- is refused and left untouched.
@@ -139,33 +158,45 @@ def construct (source frontendSdk root : System.FilePath) (sourceCommit : Option
   stageFrontendSharedLibraries source root (work / "frontend") frontend
   let mut targets : Array Beam.Installation.Target := #[]
   for toolchain in toolchains do
-    let fingerprint ← toolchainFingerprint toolchain
-    let buildDir := work / toString targets.size
-    let built ← buildTarget source toolchain fingerprint buildDir
-    let relative := s!"runtimes/{targets.size}"
-    let daemon := relative ++ "/bin/" ++ built.daemon.fileName.getD "beam-daemon"
-    let plugin := relative ++ "/" ++ built.plugin.fileName.getD "beam-plugin"
-    stageOutput built.daemon (root / daemon)
-    makeExecutable (root / daemon)
-    stageOutput built.plugin (root / plugin)
-    stageSharedLibraries built.sharedLibraries (root / relative) "bin"
-    -- Qualify and execute only the staged copies, so the checked bytes are the shipped bytes.
-    built.qualify (root / plugin)
-    let info ← IO.Process.output { cmd := (root / daemon).toString, args := #["build-info"] }
-    require (info.exitCode == 0) s!"constructed daemon cannot report its compiler origin: {info.stderr}"
-    let build ← IO.ofExcept <| (Json.parse info.stdout).mapError IO.userError
-    let compiled ← IO.ofExcept <| (build.getObjValAs? String "compiledLeanRevision").mapError IO.userError
-    let loaded ← IO.ofExcept <| (build.getObjValAs? String "loadedLeanRevision").mapError IO.userError
-    require (Beam.compilerRevisionsMatch compiled loaded fingerprint.compilerRevision)
-      "constructed daemon, loaded runtime, and selected target compiler revisions differ"
-    let lean := System.FilePath.mk fingerprint.leanPrefix / "bin" /
-      (if System.Platform.isWindows then "lean.exe" else "lean")
-    targets := targets.push {
-      lean := (← Beam.resolveExistingPath lean).toString, daemon, plugin, toolchain
-      compilerRevision := fingerprint.compilerRevision
-      leanVersion := fingerprint.leanVersion, lakeVersion := fingerprint.lakeVersion
-    }
-    discardBuildDirectory buildDir
+    try
+      let (fingerprint, lean) ← match retained.lookup toolchain with
+        | some sdk => pure sdk
+        | none => fingerprintTarget toolchain (downloadToolchains.contains toolchain)
+      let buildDir := work / toString targets.size
+      let built ← buildTarget source toolchain fingerprint buildDir
+      let relative := s!"runtimes/{targets.size}"
+      let daemon := relative ++ "/bin/" ++ built.daemon.fileName.getD "beam-daemon"
+      let plugin := relative ++ "/" ++ built.plugin.fileName.getD "beam-plugin"
+      stageOutput built.daemon (root / daemon)
+      makeExecutable (root / daemon)
+      stageOutput built.plugin (root / plugin)
+      stageSharedLibraries built.sharedLibraries (root / relative) "bin"
+      -- Qualify and execute only the staged copies, so the checked bytes are the shipped bytes.
+      built.qualify (root / plugin)
+      let info ← IO.Process.output { cmd := (root / daemon).toString, args := #["build-info"] }
+      require (info.exitCode == 0) s!"constructed daemon cannot report its compiler origin: {info.stderr}"
+      let build ← IO.ofExcept <| (Json.parse info.stdout).mapError IO.userError
+      let compiled ← IO.ofExcept <| (build.getObjValAs? String "compiledLeanRevision").mapError IO.userError
+      let loaded ← IO.ofExcept <| (build.getObjValAs? String "loadedLeanRevision").mapError IO.userError
+      require (Beam.compilerRevisionsMatch compiled loaded fingerprint.compilerRevision)
+        "constructed daemon, loaded runtime, and selected target compiler revisions differ"
+      targets := targets.push {
+        lean := lean.toString, daemon, plugin, toolchain
+        compilerRevision := fingerprint.compilerRevision
+        leanVersion := fingerprint.leanVersion, lakeVersion := fingerprint.lakeVersion
+      }
+      discardBuildDirectory buildDir
+    catch error =>
+      let remaining := toolchains.filter (· != toolchain)
+      let retry := if remaining.isEmpty then
+        "Fix the error above and retry, or select another Lean version."
+      else
+        let choices := remaining.map fun name =>
+          if ToolchainPolicy.releaseToolchainSupported name then name else s!"custom:{name}"
+        "To retry with the remaining versions, rerun the installer and enter this at 'Build Beam for':\n" ++
+          "  " ++ String.intercalate " " choices ++
+          "\nFor scripts, select each remaining version with --toolchain or --custom-toolchain."
+      throw <| IO.userError s!"Could not prepare Beam for '{toolchain}'.\n{error}\n\n{retry}"
   discardBuildDirectory work
   finalizeWith hashes root sourceCommit {
     frontends := {

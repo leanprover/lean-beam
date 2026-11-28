@@ -48,9 +48,11 @@ def install(label, *options, ok=True):
     return result
 
 
-options = [option for target in targets for option in ["--toolchain", target]]
-install("first independent construction (cache disabled)", *options)
 install_root = Path(env["HOME"]) / ".local/share/beam"
+install_root.mkdir(parents=True)
+add_options = [option for target in targets for option in ["--add-toolchain", target]]
+install("add targets to an empty installation (cache disabled)", *add_options)
+options = [option for target in targets for option in ["--toolchain", target]]
 generation = (install_root / "current").resolve()
 record_path = generation / "manifest.json"
 record_bytes = record_path.read_bytes()
@@ -91,6 +93,54 @@ assert not (install_root / "state").exists(), "construction persisted state outs
 assert not list(install_root.glob(".staging-*")), "construction retained a staging tree"
 print("construction left no build directories or persistent cache", flush=True)
 
+def additive_plan(*options, cold=False):
+    # The lack of a terminal declines approval before any persistent setup.
+    command = ["bash", "scripts/install-beam.sh", *options]
+    if cold:
+        command = ["bash", "-c", '. scripts/install-beam.sh; construction_tool="$PWD/.absent-helper"; main "$@"',
+                   "cold-install", *options]
+    return subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=30)
+
+
+for cold in [False, True]:
+    plan = additive_plan("--add-toolchain", targets[0], cold=cold)
+    assert plan.returncode != 0 and "refusing to install without confirmation" in plan.stderr, plan.stderr
+    assert "keep active targets and add the requested toolchains" in plan.stderr, plan.stderr
+    assert all(selector in plan.stderr for selector in targets), plan.stderr
+    assert "Elan will download" not in plan.stderr, plan.stderr
+    assert (install_root / "current").resolve() == generation
+    assert record_path.read_bytes() == record_bytes
+    assert not list(install_root.glob(".staging-*"))
+
+shortened = json.loads(record_bytes)
+shortened["components"]["targets"].pop()
+for invalid_record in ['{"schemaVersion":4,"payloadHash":"invalid"}', json.dumps(shortened)]:
+    try:
+        record_path.write_text(invalid_record)
+        for cold in [False, True]:
+            invalid = additive_plan("--add-toolchain", targets[0], cold=cold)
+            assert invalid.returncode != 0 and "cannot add toolchains" in invalid.stderr, invalid.stderr
+            assert "Install Plan" not in invalid.stderr
+    finally:
+        record_path.write_bytes(record_bytes)
+
+active_sdk_link = fixture_elan / "toolchains" / targets[0].replace("/", "--").replace(":", "---")
+sdk_source = active_sdk_link.readlink()
+active_sdk_link.unlink()
+try:
+    missing = additive_plan("--add-toolchain", targets[1])
+    assert missing.returncode != 0 and f"cannot keep active Lean target {targets[0]}" in missing.stderr, (
+        missing.stderr
+    )
+    assert "Install Plan" not in missing.stderr, missing.stderr
+finally:
+    active_sdk_link.symlink_to(sdk_source, target_is_directory=True)
+
+assert (install_root / "current").resolve() == generation
+assert record_path.read_bytes() == record_bytes
+print("additive preflight preserved the active generation and refused invalid or missing targets", flush=True)
+
 # Both constructions above are cache-disabled. Later cases share only this owned fixture cache,
 # leaving the independent rebuild comparison and the host SDK caches untouched.
 fixture_cache = validation / "lake-cache"
@@ -111,9 +161,12 @@ assert (legacy / "sentinel").read_text() == "earlier construction cache"
 assert sorted(str(path.relative_to(install_root)) for path in (install_root / "state").rglob("*")) == legacy_before
 print("reinstall left an earlier construction cache untouched and wrote nothing new", flush=True)
 
+missing_name = "construction-missing"
 failed = install("reject missing later target (fixture cache)",
-                 "--toolchain", targets[0], "--custom-toolchain", "construction-missing", ok=False)
+                 "--toolchain", targets[0], "--custom-toolchain", missing_name, ok=False)
 assert failed.returncode != 0
+assert f"Could not prepare Beam for '{missing_name}'." in failed.stderr, failed.stderr
+assert f"at 'Build Beam for':\n  {targets[0]}\n" in failed.stderr, failed.stderr
 assert (install_root / "current").resolve() == generation
 assert record_path.read_bytes() == record_bytes
 assert len(list((install_root / "versions").iterdir())) == 1
@@ -148,8 +201,8 @@ def qualification_failing_sdk(original, sdk):
 # A later target that builds and stages but whose staged plugin fails qualification must not publish.
 failing_name = "qualification-fails"
 failing_sdk = validation / "qualification-fails-sdk"
-qualification_failing_sdk((host_elan / "toolchains" / targets[1].replace("/", "--").replace(":", "---")).resolve(),
-                          failing_sdk)
+rc_sdk = (host_elan / "toolchains" / targets[1].replace("/", "--").replace(":", "---")).resolve()
+qualification_failing_sdk(rc_sdk, failing_sdk)
 subprocess.run(["elan", "toolchain", "link", failing_name, failing_sdk], env=env, check=True,
                capture_output=True)
 failed = install("reject later plugin qualification (fixture cache)",
@@ -157,6 +210,8 @@ failed = install("reject later plugin qualification (fixture cache)",
 assert failed.returncode != 0, failed.stdout + failed.stderr
 assert f"failed to qualify the Beam runtime for target {failing_name}" in failed.stderr, failed.stderr
 assert "fixture SDK refuses plugin loads" in failed.stderr, failed.stderr
+assert f"Could not prepare Beam for '{failing_name}'." in failed.stderr, failed.stderr
+assert f"at 'Build Beam for':\n  {targets[0]}\n" in failed.stderr, failed.stderr
 assert (install_root / "current").resolve() == generation
 assert record_path.read_bytes() == record_bytes
 assert len(list((install_root / "versions").iterdir())) == 1
@@ -169,5 +224,74 @@ for artifact in record["artifacts"]:
     path = generation / artifact["destination"]
     assert not path.is_symlink() and path.stat().st_nlink == 1, path
     assert hashlib.sha256(path.read_bytes()).hexdigest() == artifact["hash"], path
+
+install("select a single toolchain for an additive update", "--toolchain", targets[0])
+single = (install_root / "current").resolve()
+single_record = (single / "manifest.json").read_bytes()
+assert single != generation
+install("add the RC to the active toolchain set", "--add-toolchain", targets[1].split(":v", 1)[1])
+assert (install_root / "current").resolve() == generation
+assert record_path.read_bytes() == record_bytes
+assert (single / "manifest.json").read_bytes() == single_record
+print("adding the RC preserved the active stable target and reused the verified complete generation", flush=True)
+
+# The relinked SDK reports the same compiler revision. The canonical command is still different.
+custom = "construction-dev"
+custom_link = fixture_elan / "toolchains" / custom
+custom_link.symlink_to(rc_sdk, target_is_directory=True)
+install("install a custom target to test additive retention", "--custom-toolchain", custom)
+custom_generation = (install_root / "current").resolve()
+custom_manifest = custom_generation / "manifest.json"
+custom_record = custom_manifest.read_bytes()
+custom_link.unlink()
+custom_link.symlink_to(failing_sdk, target_is_directory=True)
+failed = install("reject a relinked active custom target", "--add-toolchain", targets[0], ok=False)
+assert failed.returncode != 0 and f"Active Lean target {custom} changed since installation" in failed.stderr, (
+    failed.stderr
+)
+assert "rebuild explicitly with --toolchain or --custom-toolchain" in failed.stderr, failed.stderr
+assert "building beam runtime for" not in failed.stderr, failed.stderr
+assert (install_root / "current").resolve() == custom_generation
+assert custom_manifest.read_bytes() == custom_record
+assert not list(install_root.glob(".staging-*"))
+print("additive construction refused a relinked custom target and preserved publication", flush=True)
+
+for selector in targets:
+    name = selector.replace("/", "--").replace(":", "---")
+    (fixture_elan / "toolchains" / name).unlink()
+
+# With no local official SDK, the frontend would need the missing addition. Intercept any attempt
+# to download it while letting the real Elan handle installed-only fingerprints.
+real_elan = shutil.which("elan", path=env["PATH"])
+assert real_elan is not None
+stub_bin = validation / "bootstrap-probe"
+stub_bin.mkdir()
+download_attempt = validation / "bootstrap-download-attempt"
+stub = stub_bin / "elan"
+stub.write_text(
+    "#!/bin/sh\n"
+    'if [ "${1-}" = run ] && [ "${2-}" = --install ]; then\n'
+    f'  printf "%s\\n" "$3" > {shlex.quote(str(download_attempt))}\n'
+    "  exit 97\n"
+    "fi\n"
+    f'exec {shlex.quote(real_elan)} "$@"\n',
+    encoding="utf-8",
+)
+stub.chmod(0o755)
+env["PATH"] = str(stub_bin) + os.pathsep + env["PATH"]
+failed = install("reject a relinked target before a frontend SDK download", "--add-toolchain", targets[0], ok=False)
+assert failed.returncode != 0 and f"Active Lean target {custom} changed since installation" in failed.stderr, (
+    failed.stderr
+)
+assert not download_attempt.exists(), failed.stderr
+
+custom_link.unlink()
+custom_link.symlink_to(rc_sdk, target_is_directory=True)
+blocked = install("allow frontend SDK download after verifying a healthy target", "--add-toolchain", targets[0], ok=False)
+assert blocked.returncode == 97 and download_attempt.read_text().strip() == targets[0], blocked.stderr
+assert (install_root / "current").resolve() == custom_generation
+assert custom_manifest.read_bytes() == custom_record
+assert not list(install_root.glob(".staging-*"))
+print("frontend bootstrap downloads are gated by retained SDK identity", flush=True)
 
 shutil.rmtree(validation)
