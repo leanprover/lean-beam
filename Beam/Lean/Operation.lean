@@ -195,7 +195,7 @@ private def saveDiagnosticScopeField : String × Json :=
 
 private def diagnosticsInResultField : String × Json :=
   ("diagnostics_in_result", Beam.JsonSchema.bool
-    "Replay selected diagnostics in diagnostics.items (default false). Leave false while fixing errors (already in readiness.blocking_diagnostics); set true with diagnostic_scope \"all\" to inspect warnings/info.")
+    "Replay selected diagnostics in diagnostics.items (default false). Leave false while fixing save-blocking errors (already in readiness.blocking_diagnostics); set true for editor-only errors, plus diagnostic_scope \"all\" for warnings/info.")
 
 private def codeActionField : String × Json :=
   ("code_action", Beam.JsonSchema.object
