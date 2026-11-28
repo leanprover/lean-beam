@@ -655,7 +655,6 @@ for label, raw, message in (
     ("comments-only", b"// only a comment\n", "comments or trailing commas"),
     ("line-comments", b'{// user settings\n"other": true}', "comments or trailing commas"),
     ("trailing-comma", b'{"other": true,}', "comments or trailing commas"),
-    ("zero-exp", b'{"n":0e-20}', "cannot safely serialize"),
     ("lone-high-surrogate", rb'{"s":"\ud800"}', "lone UTF-16 surrogate"),
     ("lone-low-surrogate", rb'{"s":"\udc00"}', "lone UTF-16 surrogate"),
 ):
@@ -665,6 +664,17 @@ for label, raw, message in (
     if message == "comments or trailing commas":
         assert "agy mcp add" in result.stdout, result.stdout
     assert "SECRET_DUP" not in result.stdout, result.stdout
+
+# Lean < 4.37 cannot safely re-serialize 0e-20, while Lean >= 4.37 serializes it as 0.
+zero_exp_raw = b'{"n":0e-20}'
+home, path = fixture("zero-exp", zero_exp_raw)
+result = run(registration(home))
+if result.returncode == 0:
+    assert not result.stdout, result.stdout
+    assert json.loads(path.read_bytes()) == {**expected_config, "n": 0}
+    assert_no_staging(path)
+else:
+    refuse(result, "cannot safely serialize", path, zero_exp_raw)
 
 for label, entry, reason in (
     ("entry-null", None, "must be a JSON object"),

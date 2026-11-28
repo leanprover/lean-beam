@@ -21,7 +21,7 @@ A Lean release line is the canonical `major.minor` family recorded in
 
 - The core product goal is still the small Lean request shaped like `runAt(pos, "lean text")`,
   with typed request and response data.
-- The supported Lean release window is 4.34–4.36. The repository defaults to 4.36.0-rc1, a release
+- The supported Lean release window is 4.34–4.37. The repository defaults to 4.37.0-rc1, a release
   candidate. Lean 4.28–4.33, including their RC and patch
   variants, are no longer admitted by the validated-toolchain or compatible-release-line registries.
   Lean 4.33 is retired because its module writer can report success after a payload or close-time
@@ -40,8 +40,9 @@ A Lean release line is the canonical `major.minor` family recorded in
   qualification probe for their exact fingerprint.
   Shims must name the Lean/Lake API boundary they support and should be removed when the support
   window no longer needs them.
-- The tested Lean SDKs 4.34.1, 4.35.0, and 4.36.0-rc1 declare `IO.Process.Child.pid` with a
-  consuming child argument, but their C runtime implementations borrow that argument.
+- The tested Lean SDKs 4.34.1, 4.35.0, and 4.36.0 declare `IO.Process.Child.pid` with a
+  consuming child argument, while their C runtime implementations (and Lean 4.37.0-rc1's Lean
+  declaration) borrow that argument.
   Beam uses the borrowed `Beam.processChildPid` declaration
   to avoid retaining child objects and their standard-stream pipe handles. Remove this declaration
   when every supported SDK borrows the child in `IO.Process.Child.pid`.

@@ -197,7 +197,7 @@ installed wrappers directly.
 This section describes toolchain selection for checkout installations. Bundled Beam uses its
 [containing Lean installation](#use-beam-bundled-with-lean).
 
-The supported Lean release window is 4.34–4.36. The repository defaults to 4.36.0-rc1, a release
+The supported Lean release window is 4.34–4.37. The repository defaults to 4.37.0-rc1, a release
 candidate. For a project outside that window, use a Beam revision that supports its existing
 toolchain. Keep the project's `lean-toolchain` and dependency pins unchanged unless upgrading the
 project itself is the task.
@@ -206,9 +206,9 @@ Lean Beam distinguishes exact validated toolchains from compatible release lines
 listed in [`validated-lean-toolchains`](../validated-lean-toolchains) receive dedicated Linux
 compatibility jobs. The [CI macOS mode](TESTING.md#ci-map) selects one combined job or the full
 macOS matrix. Installer tests prebuild every validated toolchain in either mode.
-That list contains the latest stable point release in each stable line (4.34.1 and 4.35.0), plus
-the pinned 4.36.0-rc1 until 4.36 has a stable release. Other RCs and superseded stable points use
-local qualification.
+That list contains the latest stable point release in each stable line (4.34.1, 4.35.0, and
+4.36.0), plus the pinned 4.37.0-rc1 until 4.37 has a stable release. Other RCs and superseded
+stable points use local qualification.
 The repository file is the installer's validated allowlist, rather than a runtime-selection policy.
 
 [`compatible-lean-release-lines`](../compatible-lean-release-lines) lists canonical Lean release

@@ -6,6 +6,8 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Changed
 
+- Expand the supported Lean release window to 4.34–4.37: promote stable `v4.36.0` and pin
+  `v4.37.0-rc1` as the repository default toolchain.
 - Compact CLI/MCP profile spans with per-response thread numbers, optional nonempty tags,
   and timings rounded at both endpoints to tenths of a millisecond
   ([#432](https://github.com/leanprover/lean-beam/pull/432), @ejgallego).

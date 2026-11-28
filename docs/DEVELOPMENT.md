@@ -1093,12 +1093,12 @@ superseded stable points use local qualification.
 inclusion of the pinned default, and rejection of every unpinned RC. It emits the validated entries
 as a JSON array for the compatibility matrix; the workflow does not maintain another version list.
 
-The remaining shim spans the supported stable releases, 4.36 RC, and pinned nightly development
+The remaining shim spans the supported stable releases, 4.37 RC, and pinned nightly development
 target. Re-check it when those targets change and delete obsolete compatibility code rather than
 preserving stale branches.
 
 - `Beam/Broker/LakeSave.lean`: `mkModuleOutputDescrsCompat` selects the supported Lake output
-  descriptor for generated C: 4.34–4.35 require `c`, while 4.36 and nightly-2026-10-13 use
+  descriptor for generated C: 4.34–4.35 require `c`, while 4.36+ and nightly-2026-10-13 use
   optional `c?`. Beam supplies `some c` on that shape because saves write generated C.
 
 Lean v4.34 is the minimum supported release. Save traces use `ModulePreSetup.trace` directly,
@@ -1141,7 +1141,7 @@ tested separately, so this exit-status regression does not depend on signal sche
 
 Lean 4.34–4.35 retain an upstream race between one-shot callback completion and `Signal.stop`.
 The ownership-ordering fixes in [Lean #14793](https://github.com/leanprover/lean4/pull/14793) and
-[Lean #15523](https://github.com/leanprover/lean4/pull/15523) are present in the default 4.36.0-rc1.
+[Lean #15523](https://github.com/leanprover/lean4/pull/15523) are present from 4.36 onward.
 Passing lifecycle tests does not establish race-free one-shot teardown on the older targets;
 backporting those fixes or changing the supported-version floor is separate support-window work.
 
