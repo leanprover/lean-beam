@@ -1339,7 +1339,7 @@ release_pre_all_validated_disk() {
 
 run_step "release install temp trees before all-validated" release_pre_all_validated_disk
 
-run_step "install default targets" run_install_from_source
+run_step "install all validated targets" run_install_from_source --all-validated
 
 run_construction_native_test() (
   cd "$source_checkout"

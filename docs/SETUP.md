@@ -204,9 +204,10 @@ project outside this window, use a Beam revision that supports its existing tool
 
 The **Suggested Lean versions** list shows local compatible SDKs, the targets active in Beam,
 and supported versions available to download. Press Enter at **Build Beam for** to use the
-local compatible SDKs and active targets whose SDKs are still available. For a
-different set, enter numbers or exact versions such as `4.34.0` or `4.34.0-rc1`, separated by spaces
-or commas. You can use `all` plus an exact version to include the default set and that version.
+local compatible SDKs and active targets whose SDKs are still available. If two names resolve to
+the same Lean compiler, the suggestion keeps the active name. For a different set, enter numbers
+or exact versions such as `4.34.0` or `4.34.0-rc1`, separated by spaces or commas. You can use
+`all` plus an exact version to include the default set and that version.
 
 When Elan has no compatible local SDK, the plan lists the checkout's pinned SDK as a download.
 Interactive installs ask for approval and unattended installs with `--dont-ask` proceed.
@@ -237,11 +238,11 @@ To add a version while keeping the active Beam targets:
 ./scripts/install-beam.sh --add-toolchain 4.36.0-rc2
 ```
 
-Use `--add-custom-toolchain <name>` for an existing Elan link. In additive mode a missing or
-unsupported retained SDK, an invalid manifest, or a change to the active installation during
-setup stops the install. Restore the SDKs or choose a complete replacement set with
-`--toolchain` and `--custom-toolchain`. Adding a version builds a separate immutable generation
-and reuses an identical verified generation when one already exists.
+Use `--add-custom-toolchain <name>` for an existing Elan link. Each retained SDK must still be
+supported and match its recorded compiler path and revision. An invalid manifest or a change to
+the active installation during setup also stops the install. Restore the SDKs or choose a complete
+replacement set with `--toolchain` and `--custom-toolchain`. Adding a version builds a separate
+immutable generation and reuses an identical verified generation when one already exists.
 
 If you are working on Lean itself or another local Lean build through an elan-linked toolchain,
 use `--custom-toolchain <toolchain>` to build and install Beam for that toolchain:

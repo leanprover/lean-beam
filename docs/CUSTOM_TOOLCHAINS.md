@@ -14,9 +14,13 @@ elan toolchain link lean4-dev /path/to/lean/build/release/stage1
 ```
 
 Repeat `--toolchain` or `--custom-toolchain` in **one installer invocation** to construct several
-targets in one standalone Beam installation. Each run selects the complete target set for the new
-installation; it does not merge with the previous selection or automatically retain the repo-pinned
-target. Include every target you want to retain when reinstalling.
+targets in one standalone Beam installation. These flags replace the complete target set. Include
+every target you want to keep, including the repo-pinned target if you still use it.
+
+Use `--add-custom-toolchain lean4-dev` to extend the active installation, or `--add-toolchain` to add
+an exact supported release. Additive setup requires every retained SDK to remain available at its
+recorded compiler path and revision. After relinking or changing an SDK, use the replacement flags
+to rebuild the complete set explicitly.
 
 The installer resolves each compiler installation once, builds its matching daemon
 and plugin, qualifies the plugin, and copies the complete runtime into the staged installation.

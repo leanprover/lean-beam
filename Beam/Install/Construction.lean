@@ -16,12 +16,8 @@ namespace Beam.Install.Construction
 private def require (condition : Bool) (message : String) : IO Unit :=
   unless condition do throw <| IO.userError message
 
-/-- Hash the complete record with a blank digest: relationships and provenance participate too. -/
-private def generationWith (hashes : Checksum.Context) (manifest : InstallManifest) : IO String := do
-  hashes.textHash ((toJson { manifest with payloadHash := "" }).pretty ++ "\n")
-
 def generation (manifest : InstallManifest) : IO String := do
-  generationWith (← Checksum.select) manifest
+  manifest.generation (← Checksum.select)
 
 private partial def files (root directory : System.FilePath) : IO (Array System.FilePath) := do
   let mut result := #[]
@@ -63,7 +59,7 @@ private def finalizeWith (hashes : Checksum.Context) (root : System.FilePath) (s
   let manifest : InstallManifest := {
     schemaVersion := installManifestSchemaVersion, payloadHash := "", sourceCommit, components, artifacts
   }
-  let manifest := { manifest with payloadHash := ← generationWith hashes manifest }
+  let manifest := { manifest with payloadHash := ← manifest.generation hashes }
   IO.FS.writeFile (root / "manifest.json") ((toJson manifest).pretty ++ "\n")
   pure manifest
 
@@ -75,7 +71,7 @@ def finalize (root : System.FilePath) (sourceCommit : Option String)
 def verify (root : System.FilePath) : IO InstallManifest := do
   let hashes ← Checksum.select
   let manifest ← readInstallManifest (root / "manifest.json")
-  require ((← generationWith hashes manifest) == manifest.payloadHash) "installation record changed after construction"
+  require ((← manifest.generation hashes) == manifest.payloadHash) "installation record changed after construction"
   let actual ← inventory hashes root
   require (actual == manifest.artifacts) "installation files differ from the published inventory"
   checkTargets root manifest.components
@@ -119,13 +115,31 @@ following them, so the toolchain is never touched. -/
 def discardBuildDirectory (buildDir : System.FilePath) : IO Unit := do
   if ← buildDir.pathExists then IO.FS.removeDirAll buildDir
 
+private def fingerprintTarget (toolchain : String) (allowDownload : Bool) :
+    IO (ToolchainFingerprint × System.FilePath) := do
+  let fingerprint ← toolchainFingerprint toolchain allowDownload
+  let lean ← Beam.resolveExistingPath <| System.FilePath.mk fingerprint.leanPrefix / "bin" /
+    (if System.Platform.isWindows then "lean.exe" else "lean")
+  pure (fingerprint, lean)
+
 /-- Explicit installer work: build each target, copy its outputs into staging, qualify the staged
 copies, then publish one record. Each target is built from scratch in a temporary directory; only
 Lake's own artifact cache can make a rebuild cheaper. -/
 def construct (source frontendSdk root : System.FilePath) (sourceCommit : Option String)
-    (toolchains : List String) (downloadToolchains : List String := []) : IO InstallManifest := do
+    (toolchains : List String) (downloadToolchains : List String := [])
+    (retainedTargets : Array Beam.Installation.Target := #[]) : IO InstallManifest := do
   require (!toolchains.isEmpty) "installation construction requires at least one target"
   require (!(← (root / "manifest.json").pathExists)) "refusing to extend a published installation"
+  -- Check retained SDKs before any target build or download, then use these same fingerprints.
+  let retained ← retainedTargets.toList.mapM fun target => do
+    require (toolchains.contains target.toolchain) s!"missing retained Lean target: {target.toolchain}"
+    let (fingerprint, lean) ← fingerprintTarget target.toolchain false
+    unless Beam.sameCanonicalPath lean target.lean &&
+        fingerprint.compilerRevision == target.compilerRevision do
+      throw <| IO.userError <|
+        s!"Active Lean target {target.toolchain} changed since installation. Restore its SDK or rebuild " ++
+        "explicitly with --toolchain or --custom-toolchain and include every target you want to keep."
+    pure (target.toolchain, (fingerprint, lean))
   let work := root / constructionDirName
   -- Construction owns this directory because it created it: any existing entry, including a link,
   -- is refused and left untouched.
@@ -140,7 +154,9 @@ def construct (source frontendSdk root : System.FilePath) (sourceCommit : Option
   let mut targets : Array Beam.Installation.Target := #[]
   for toolchain in toolchains do
     try
-      let fingerprint ← toolchainFingerprint toolchain (downloadToolchains.contains toolchain)
+      let (fingerprint, lean) ← match retained.lookup toolchain with
+        | some sdk => pure sdk
+        | none => fingerprintTarget toolchain (downloadToolchains.contains toolchain)
       let buildDir := work / toString targets.size
       let built ← buildTarget source toolchain fingerprint buildDir
       let relative := s!"runtimes/{targets.size}"
@@ -159,10 +175,8 @@ def construct (source frontendSdk root : System.FilePath) (sourceCommit : Option
       let loaded ← IO.ofExcept <| (build.getObjValAs? String "loadedLeanRevision").mapError IO.userError
       require (Beam.compilerRevisionsMatch compiled loaded fingerprint.compilerRevision)
         "constructed daemon, loaded runtime, and selected target compiler revisions differ"
-      let lean := System.FilePath.mk fingerprint.leanPrefix / "bin" /
-        (if System.Platform.isWindows then "lean.exe" else "lean")
       targets := targets.push {
-        lean := (← Beam.resolveExistingPath lean).toString, daemon, plugin, toolchain
+        lean := lean.toString, daemon, plugin, toolchain
         compilerRevision := fingerprint.compilerRevision
         leanVersion := fingerprint.leanVersion, lakeVersion := fingerprint.lakeVersion
       }

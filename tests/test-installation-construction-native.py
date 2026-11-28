@@ -111,14 +111,17 @@ for cold in [False, True]:
     assert record_path.read_bytes() == record_bytes
     assert not list(install_root.glob(".staging-*"))
 
-try:
-    record_path.write_text('{"schemaVersion":4,"payloadHash":"invalid"}')
-    for cold in [False, True]:
-        invalid = additive_plan("--add-toolchain", targets[0], cold=cold)
-        assert invalid.returncode != 0 and "cannot add toolchains" in invalid.stderr, invalid.stderr
-        assert "Install Plan" not in invalid.stderr, invalid.stderr
-finally:
-    record_path.write_bytes(record_bytes)
+shortened = json.loads(record_bytes)
+shortened["components"]["targets"].pop()
+for invalid_record in ['{"schemaVersion":4,"payloadHash":"invalid"}', json.dumps(shortened)]:
+    try:
+        record_path.write_text(invalid_record)
+        for cold in [False, True]:
+            invalid = additive_plan("--add-toolchain", targets[0], cold=cold)
+            assert invalid.returncode != 0 and "cannot add toolchains" in invalid.stderr, invalid.stderr
+            assert "Install Plan" not in invalid.stderr
+    finally:
+        record_path.write_bytes(record_bytes)
 
 active_sdk_link = fixture_elan / "toolchains" / targets[0].replace("/", "--").replace(":", "---")
 sdk_source = active_sdk_link.readlink()
@@ -196,8 +199,8 @@ def qualification_failing_sdk(original, sdk):
 # A later target that builds and stages but whose staged plugin fails qualification must not publish.
 failing_name = "qualification-fails"
 failing_sdk = validation / "qualification-fails-sdk"
-qualification_failing_sdk((host_elan / "toolchains" / targets[1].replace("/", "--").replace(":", "---")).resolve(),
-                          failing_sdk)
+rc_sdk = (host_elan / "toolchains" / targets[1].replace("/", "--").replace(":", "---")).resolve()
+qualification_failing_sdk(rc_sdk, failing_sdk)
 subprocess.run(["elan", "toolchain", "link", failing_name, failing_sdk], env=env, check=True,
                capture_output=True)
 failed = install("reject later plugin qualification (fixture cache)",
@@ -229,5 +232,26 @@ assert (install_root / "current").resolve() == generation
 assert record_path.read_bytes() == record_bytes
 assert (single / "manifest.json").read_bytes() == single_record
 print("adding the RC preserved the active stable target and reused the verified complete generation", flush=True)
+
+# The relinked SDK reports the same compiler revision. The canonical command is still different.
+custom = "construction-dev"
+custom_link = fixture_elan / "toolchains" / custom
+custom_link.symlink_to(rc_sdk, target_is_directory=True)
+install("install a custom target to test additive retention", "--custom-toolchain", custom)
+custom_generation = (install_root / "current").resolve()
+custom_manifest = custom_generation / "manifest.json"
+custom_record = custom_manifest.read_bytes()
+custom_link.unlink()
+custom_link.symlink_to(failing_sdk, target_is_directory=True)
+failed = install("reject a relinked active custom target", "--add-toolchain", targets[0], ok=False)
+assert failed.returncode != 0 and f"Active Lean target {custom} changed since installation" in failed.stderr, (
+    failed.stderr
+)
+assert "rebuild explicitly with --toolchain or --custom-toolchain" in failed.stderr, failed.stderr
+assert "building beam runtime for" not in failed.stderr, failed.stderr
+assert (install_root / "current").resolve() == custom_generation
+assert custom_manifest.read_bytes() == custom_record
+assert not list(install_root.glob(".staging-*"))
+print("additive construction refused a relinked custom target and preserved publication", flush=True)
 
 shutil.rmtree(validation)

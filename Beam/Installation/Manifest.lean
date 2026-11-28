@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Beam.Installation.Components
+import Beam.Install.Checksum
 
 open Lean
 
@@ -35,11 +36,21 @@ def readInstallManifest (path : System.FilePath) : IO InstallManifest := do
   let json ← IO.ofExcept <| Json.parse (← IO.FS.readFile path)
   IO.ofExcept <| parseInstallManifest json
 
+/-- The complete record participates in the generation digest, with the digest itself blank. -/
+def InstallManifest.generation (manifest : InstallManifest) (hashes : Beam.Install.Checksum.Context) :
+    IO String :=
+  hashes.textHash ((toJson { manifest with payloadHash := "" }).pretty ++ "\n")
+
+def readGenerationManifest (path : System.FilePath) (payload : String)
+    (hashes : Beam.Install.Checksum.Context) : IO InstallManifest := do
+  let manifest ← readInstallManifest path
+  unless manifest.payloadHash == payload && (← manifest.generation hashes) == payload do
+    throw <| IO.userError "installation manifest does not match its generation directory"
+  pure manifest
+
 /-- The installer's read-only preflight protocol. Check all selectors before emitting any. -/
 def printInstallManifestTargets (path : System.FilePath) (payload : String) : IO Unit := do
-  let manifest ← readInstallManifest path
-  unless manifest.payloadHash == payload do
-    throw <| IO.userError "installation manifest does not match its generation directory"
+  let manifest ← readGenerationManifest path payload (← Beam.Install.Checksum.select)
   let names := manifest.components.targets.map (·.toolchain)
   for name in names do
     if name.startsWith "-" || name == "." || name == ".." ||

@@ -1002,16 +1002,15 @@ append_unique_custom_toolchain() {
   fi
 }
 
-validate_custom_toolchain_name() {
-  local toolchain="$1"
-  if [ -z "$toolchain" ]; then
-    die "custom Lean toolchain must not be empty"
-  fi
-  case "$toolchain" in
-    -*|.|..|*[[:space:][:cntrl:],]*|*\\*)
-      die "invalid custom Lean toolchain name: $toolchain"
-      ;;
+valid_custom_toolchain_name() {
+  case "$1" in
+    ''|-*|.|..|*[[:space:][:cntrl:],]*|*\\*) return 1 ;;
   esac
+}
+
+validate_custom_toolchain_name() {
+  [ -n "$1" ] || die "custom Lean toolchain must not be empty"
+  valid_custom_toolchain_name "$1" || die "invalid custom Lean toolchain name: $1"
 }
 
 # Inspect Elan's local SDK directories without resolving or running a toolchain.
@@ -1028,6 +1027,28 @@ installed_toolchain_sdk() {
     return 0
   fi
   return 1
+}
+
+# Resolve both the Elan SDK directory and any links at its Lean executable, without running it.
+installed_compiler_path() {
+  local sdk="" path="" link="" directory="" links=0
+  sdk="$(installed_toolchain_sdk "$1")" || return 1
+  path="$sdk/bin/lean"
+  if [ "${OS:-}" = "Windows_NT" ]; then
+    path="$path.exe"
+  fi
+  while [ -L "$path" ]; do
+    [ "$links" -lt 40 ] || return 1
+    links=$((links + 1))
+    link="$(readlink "$path")" || return 1
+    case "$link" in
+      /*) path="$link" ;;
+      *) path="${path%/*}/$link" ;;
+    esac
+  done
+  [ -f "$path" ] || return 1
+  directory="$(cd -P -- "${path%/*}/" && pwd)" || return 1
+  printf '%s/%s\n' "${directory%/}" "${path##*/}"
 }
 
 list_local_release_toolchains() {
@@ -1102,7 +1123,7 @@ read_active_manifest_targets() {
   local payload="${runtime##*/}"
   local toolchain="" sdk="" targets=""
   if [ -x "$construction_tool" ] &&
-      targets="$("$construction_tool" manifest-targets "$manifest" "$payload" 2>/dev/null)"; then
+      targets="$("$construction_tool" generation-targets "$manifest" "$payload" 2>/dev/null)"; then
     printf '%s\n' "$targets"
     return 0
   fi
@@ -1115,11 +1136,12 @@ read_active_manifest_targets() {
     printf 'Reading the active Beam manifest requires a local compatible Lean SDK or a built installer.\n' >&2
     return 1
   fi
-  # Interpret the same typed decoder on a cold checkout. Components imports only Lean.
-  # The manifest's dependency is already present in the source stream.
+  # Interpret the same typed decoder and checksum code on a cold checkout.
   {
     cat "$repo_root/Beam/Installation/Components.lean"
-    sed '/^import Beam\.Installation\.Components$/d' "$repo_root/Beam/Installation/Manifest.lean"
+    sed '/^import Beam\.Installation\.Components$/d' "$repo_root/Beam/Install/Checksum.lean"
+    sed -e '/^import Beam\.Installation\.Components$/d' -e '/^import Beam\.Install\.Checksum$/d' \
+      "$repo_root/Beam/Installation/Manifest.lean"
     cat <<'LEAN'
 def main (args : List String) : IO Unit := do
   let [path, payload] := args | throw <| IO.userError "expected manifest path and generation"
@@ -1207,8 +1229,8 @@ parse_toolchain_choices() {
         ;;
       custom:*)
         custom_toolchain="${token#*:}"
-        if [ -z "$custom_toolchain" ]; then
-          printf 'Enter a name after custom:.\n' >&2
+        if ! valid_custom_toolchain_name "$custom_toolchain"; then
+          printf 'Invalid custom Lean toolchain: %s. Enter custom:<name> for a linked SDK.\n' "$token" >&2
           return 1
         fi
         append_unique_custom_toolchain "$custom_toolchain"
@@ -1242,14 +1264,29 @@ append_toolchain_by_policy() {
 }
 
 list_suggested_toolchains() {
-  local toolchain=""
-  for toolchain in ${prepared_local_toolchains[@]+"${prepared_local_toolchains[@]}"}; do
-    printf '%s\n' "$toolchain"
-  done
+  local toolchain="" compiler="" index=0 count=0
+  local candidates=(${prepared_local_toolchains[@]+"${prepared_local_toolchains[@]}"}) names=() compilers=()
   for toolchain in ${prepared_active_toolchains[@]+"${prepared_active_toolchains[@]}"}; do
     if ! toolchain_is_validated_or_compatible "$toolchain" && toolchain_can_be_retained "$toolchain"; then
-      printf '%s\n' "$toolchain"
+      candidates+=("$toolchain")
     fi
+  done
+  for toolchain in ${candidates[@]+"${candidates[@]}"}; do
+    compiler="$(installed_compiler_path "$toolchain")" || continue
+    for ((index = 0; index < count; index++)); do
+      [ "${compilers[$index]}" != "$compiler" ] || break
+    done
+    if [ "$index" -eq "$count" ] ||
+        array_contains "$toolchain" ${prepared_active_toolchains[@]+"${prepared_active_toolchains[@]}"}; then
+      names[index]="$toolchain"
+      compilers[index]="$compiler"
+    fi
+    if [ "$index" -eq "$count" ]; then
+      count=$((count + 1))
+    fi
+  done
+  for toolchain in ${names[@]+"${names[@]}"}; do
+    printf '%s\n' "$toolchain"
   done
 }
 
@@ -1271,8 +1308,8 @@ prompt_toolchain_selection() {
   print_section "$style_blue" "Build and Install Beam"
   printf 'Suggested Lean versions\n' >&2
   while IFS= read -r toolchain; do
-    menu_toolchains+=("$toolchain")
     if installed_toolchain_sdk "$toolchain" > /dev/null; then
+      array_contains "$toolchain" ${default_toolchains[@]+"${default_toolchains[@]}"} || continue
       label="installed"
     elif toolchain_is_validated_or_compatible "$toolchain"; then
       label="not installed - Elan will download"
@@ -1282,6 +1319,7 @@ prompt_toolchain_selection() {
     if array_contains "$toolchain" ${prepared_active_toolchains[@]+"${prepared_active_toolchains[@]}"}; then
       label="$label, active in Beam"
     fi
+    menu_toolchains+=("$toolchain")
     printf '  %2d  %s (%s)\n' "${#menu_toolchains[@]}" "${toolchain#leanprover/lean4:v}" "$label" >&2
   done < <(
     {
@@ -1846,7 +1884,10 @@ show_toolchain_plan() {
 
 prepare_install_version() {
   local staging_root="$1"
-  local source_commit_arg="-"
+  local source_commit_arg="-" retained_generation=""
+  if [ "$add_to_current" -eq 1 ]; then
+    retained_generation="$versions_root/${prepared_active_identity%% *}"
+  fi
   stage_runtime_tree "$staging_root"
   prepared_source_commit="$(repo_source_commit)"
   if [ -n "$prepared_source_commit" ]; then
@@ -1854,6 +1895,7 @@ prepare_install_version() {
   fi
   confirm_path_edit "construct complete target runtimes in staging" "$staging_root"
   prepared_payload_id="$(BEAM_INSTALL_DOWNLOAD_TOOLCHAINS="$(printf '%s\n' ${prepared_download_toolchains[@]+"${prepared_download_toolchains[@]}"})" \
+    BEAM_INSTALL_RETAINED_GENERATION="$retained_generation" \
     "$construction_tool" construct "$repo_root" "$prepared_frontend_prefix" "$staging_root" \
     "$source_commit_arg" ${prepared_selected_toolchains[@]+"${prepared_selected_toolchains[@]}"})"
   if [[ ! "$prepared_payload_id" =~ ^[0-9a-f]{64}$ ]]; then
