@@ -13,13 +13,13 @@ verify_requested_mcp_clients() {
     validate_codex_home
     ensure_codex_mcp_config_replaceable
     if ! command -v codex >/dev/null 2>&1; then
-      die "cannot register Codex MCP server because codex is not on PATH"
+      die "cannot register Codex MCP server because codex is not on PATH; rerun with --codex to install only the skill"
     fi
   fi
   if [ "$register_claude_mcp" -eq 1 ]; then
     validate_claude_mcp_config_path
     if ! command -v claude >/dev/null 2>&1; then
-      die "cannot register Claude Code MCP server because claude is not on PATH"
+      die "cannot register Claude Code MCP server because claude is not on PATH; rerun with --claude to install only the skill"
     fi
   fi
 }

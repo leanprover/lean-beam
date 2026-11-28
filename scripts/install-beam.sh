@@ -1359,8 +1359,16 @@ agent_menu_label() {
   local label="$1"
   local client_home="$2"
   local executable="$3"
-  if [ -d "$client_home" ] || command -v "$executable" >/dev/null 2>&1; then
+  local requires_cli="${4:-0}"
+  local has_cli=0
+  if command -v "$executable" >/dev/null 2>&1; then
+    has_cli=1
+  fi
+  if [ -d "$client_home" ] || [ "$has_cli" -eq 1 ]; then
     label="$label (detected)"
+    if [ "$requires_cli" -eq 1 ] && [ "$has_cli" -eq 0 ]; then
+      label="$label ($executable CLI not on PATH)"
+    fi
   fi
   printf '%s\n' "$label"
 }
@@ -1369,8 +1377,8 @@ prompt_agent_selection() {
   local selection=""
   local target=""
   selection="$(prompt_agent_target_multi_choice \
-    "codex|$(agent_menu_label "Codex" "$codex_home" codex)|c" \
-    "claude|$(agent_menu_label "Claude Code" "$claude_home" claude)|claude-code" \
+    "codex|$(agent_menu_label "Codex" "$codex_home" codex 1)|c" \
+    "claude|$(agent_menu_label "Claude Code" "$claude_home" claude 1)|claude-code" \
     "pi|$(agent_menu_label "Pi Agent" "$pi_home" pi) (skill only)|p pi-agent" \
     "opencode|$(agent_menu_label "OpenCode" "$opencode_config_dir" opencode) (manual MCP)|o open-code" \
     "vibe|$(agent_menu_label "Mistral Vibe" "$vibe_home" vibe) (manual MCP)|v mistral mistral-vibe" \

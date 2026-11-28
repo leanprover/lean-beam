@@ -152,7 +152,8 @@ From a Lean Beam checkout, run one installer command that matches how you plan t
 
 Press Enter to build Beam for compatible Lean versions already installed through Elan, including
 release candidates. To use a different set, enter the exact versions your projects use. Each
-install replaces the complete selection.
+install replaces the complete selection unless you pass `--add-toolchain` or
+`--add-custom-toolchain`.
 
 After choosing Lean versions, use **Configure coding agents** to select agents by number or
 enter short names such as `codex, pi`. The menu marks an agent as detected if its home directory
