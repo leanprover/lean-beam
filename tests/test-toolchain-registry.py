@@ -8,6 +8,8 @@
 
 from pathlib import Path
 import os
+import pty
+import re
 import shutil
 import subprocess
 import tempfile
@@ -138,7 +140,7 @@ class ToolchainRegistryTests(unittest.TestCase):
 class InstallerRegistryTests(unittest.TestCase):
     def run_installer(self, *, registries=None, missing=None, partial_failure=None,
                       args=("--all-validated",), pinned=PINNED, selection=None, installed=(),
-                      active=None, aliases=None, plan_only=False):
+                      active=None, aliases=None, plan_only=False, interactive=None):
         with tempfile.TemporaryDirectory(prefix="beam-installer-registry-") as tmp:
             root = Path(tmp)
             (root / "scripts").mkdir()
@@ -204,6 +206,22 @@ class InstallerRegistryTests(unittest.TestCase):
                 "BEAM_INSTALL_ROOT": str(root / "install"),
                 "BEAM_REGISTRY_SETUP_MARKER": str(marker),
             })
+            if interactive is not None:
+                # Exercise both detection signals. Running an agent during planning
+                # would hit the same write sentinel as the build and setup commands.
+                (stub_bin / "codex").symlink_to(stub_bin / "elan")
+                pi_home = root / "pi home"
+                pi_home.mkdir()
+                env.pop("CLAUDE_CONFIG_DIR", None)
+                env.update({
+                    "CODEX_HOME": str(root / "codex home"),
+                    "CLAUDE_HOME": str(root / "home/.claude"),
+                    "BEAM_CLAUDE_MCP_CONFIG": str(root / "home/.claude.json"),
+                    "PI_CODING_AGENT_DIR": str(pi_home),
+                    "OPENCODE_CONFIG_DIR": str(root / "home/.config/opencode"),
+                    "VIBE_HOME": str(root / "home/.vibe"),
+                    "BEAM_AGY_HOME": str(root / "home"),
+                })
             if partial_failure:
                 env["BEAM_REGISTRY_FAIL_PATH"] = str(root / partial_failure)
                 env["BEAM_REGISTRY_REAL_AWK"] = shutil.which("awk")
@@ -231,8 +249,20 @@ class InstallerRegistryTests(unittest.TestCase):
                            'else ensure_install_root_ready() { exit 78; }; fi; shift 3; main "$@"',
                            "installer-menu", installer, pinned, "menu" if not plan_only else "plan", *args]
                 input_text = ((selection or "") + "\n").encode()
-            result = subprocess.run(command, cwd=root, env=env, input=input_text,
-                                    capture_output=True, timeout=10, check=False)
+            if interactive is None:
+                result = subprocess.run(command, cwd=root, env=env, input=input_text,
+                                        capture_output=True, timeout=10, check=False)
+            else:
+                master, slave = pty.openpty()
+                try:
+                    os.write(master, interactive.encode())
+                    result = subprocess.run(command, cwd=root, env=env, stdin=slave,
+                                            capture_output=True, timeout=10, check=False)
+                finally:
+                    os.close(slave)
+                    os.close(master)
+                self.assertFalse((root / "codex home").exists(), result.stderr)
+                self.assertEqual(list(pi_home.iterdir()), [], result.stderr)
             self.assertEqual(result.stdout, b"")
             self.assertFalse(marker.exists(), result.stderr)
             for name in ["home", "commands", "install", ".lake"]:
@@ -337,6 +367,72 @@ class InstallerRegistryTests(unittest.TestCase):
         self.assertIn(toolchain.encode(), result.stderr)
         self.assertIn(b"refusing to install without confirmation", result.stderr)
         self.assertNotIn(b"unsupported Lean toolchain", result.stderr)
+
+    def test_interactive_agent_choices_retry_and_share_one_plan(self):
+        result = self.run_installer(interactive="claude, typo\nnone, codex\n2, pi, open-code, vibe\nN\n")
+        output = result.stderr.decode()
+        self.assertEqual(result.returncode, 1, output)
+        menu, plan = output.split("Install Plan")
+        self.assertEqual(menu.count("Configure coding agents"), 1)
+        self.assertIn("Codex (detected)", menu)
+        self.assertIn("Pi Agent (detected) (skill only)", menu)
+        self.assertIn("unknown agent selection: typo", menu)
+        self.assertIn("cannot combine none with other agent selections", menu)
+        self.assertEqual(menu.count("Select agents [Enter: none"), 3)
+        self.assertIn("Codex skills", plan)
+        self.assertIn("codex home/skills/lean-beam", plan)
+        self.assertIn("Codex MCP", plan)
+        self.assertIn("codex home/config.toml", plan)
+        self.assertNotIn("Claude Code", plan)
+        self.assertIn("Pi Agent skills", plan)
+        self.assertNotIn("Pi Agent MCP", plan)
+        self.assertRegex(plan, r"OpenCode MCP +manual setup after install")
+        self.assertRegex(plan, r"Mistral Vibe MCP +manual setup after install")
+        self.assertIn("OpenCode skills", plan)
+        self.assertIn("Mistral Vibe skills", plan)
+        self.assertEqual(plan.count("[y/N]"), 1)
+        self.assertIn("creates missing parent directories and temporary staging or backup entries beside the listed targets", plan)
+        for path in ("install", "commands/{lean-beam,lean-beam-search,lean-beam-mcp}",
+                     ".lake", "codex home/skills/lean-beam", "codex home/config.toml"):
+            self.assertEqual(len(re.findall(rf"/{re.escape(path)}$", plan, re.MULTILINE)), 1, output)
+        self.assertNotIn("Write Locations", plan)
+        self.assertIn("cancelled before installation", plan)
+
+    def test_interactive_enter_skips_agents_and_one_yes_approves_plan(self):
+        result = self.run_installer(interactive="\nY\n", plan_only=True)
+        output = result.stderr.decode()
+        self.assertEqual(result.returncode, 78, output)
+        self.assertIn("Configure coding agents", output)
+        _, plan = output.split("Install Plan")
+        self.assertNotIn("skills", plan)
+        self.assertNotIn("MCP", plan)
+        self.assertEqual(plan.count("[y/N]"), 1)
+
+    def test_dont_ask_shows_plan_without_prompting_even_on_a_terminal(self):
+        result = self.run_installer(args=("--dont-ask", "--codex"), interactive="", plan_only=True)
+        output = result.stderr.decode()
+        self.assertEqual(result.returncode, 78, output)
+        _, plan = output.split("Install Plan")
+        self.assertIn("Codex skills", plan)
+        self.assertNotIn("Configure coding agents", output)
+        self.assertNotIn("[y/N]", output)
+
+    def test_explicit_agent_flags_skip_agent_prompt(self):
+        for flags, expected, omitted in [
+            (("--codex",), "Codex skills", "Codex MCP"),
+            (("--claude-mcp",), "Claude Code MCP", "Claude Code skills"),
+            (("--all-skills",), "Antigravity skills", "Antigravity MCP"),
+            (("--all-mcp",), "Antigravity MCP", "Antigravity skills"),
+        ]:
+            with self.subTest(flags=flags):
+                result = self.run_installer(args=("--all-validated", *flags), interactive="N\n")
+                output = result.stderr.decode()
+                self.assertEqual(result.returncode, 1, output)
+                self.assertNotIn("Configure coding agents", output)
+                self.assertIn(expected, output)
+                self.assertNotIn(omitted, output)
+                self.assertEqual(output.count("[y/N]"), 1)
+                self.assertIn("cancelled before installation", output)
 
     def test_interactive_all_keeps_an_explicit_rc(self):
         rc = STABLE_LINE + ".0-rc2"

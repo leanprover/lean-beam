@@ -58,8 +58,7 @@ install_all_validated=0
 add_to_current=0
 dont_ask=0
 toolchain_selection_explicit=0
-skill_selection_explicit=0
-mcp_registration_explicit=0
+agent_selection_explicit=0
 runtime_writes_approved=0
 bin_writes_approved=0
 source_build_approved=0
@@ -194,8 +193,9 @@ Usage:
 Installs the local beam command wrappers and self-contained runtime under:
   $install_root
 
-With no flags, an interactive install asks which Lean toolchains to build Beam for and which
-agent skills and MCP clients to set up. Press Enter to accept the suggested Lean versions.
+An interactive install asks which Lean toolchains to build Beam for and which coding agents to
+configure. Press Enter to accept the suggested Lean versions or skip agent setup. Agent-selection
+flags replace the agent prompt and request only the specified skill or MCP actions.
 The installer provides:
   - $bin_home/lean-beam
   - $bin_home/lean-beam-search
@@ -205,7 +205,7 @@ The installer provides:
 By default, Beam is built for compatible Lean versions already installed through Elan.
 Select an exact version to allow Elan to download its SDK if needed.
 
-With --dont-ask and no agent flags, this does not install agent skills.
+With --dont-ask and no agent flags, this skips agent setup.
 
 Optional flags:
   --dont-ask    do not prompt before Beam-owned filesystem edits
@@ -265,10 +265,6 @@ Requirements:
   elan must be on PATH so the installer can resolve the selected Lean toolchains
   custom toolchains must already be known to elan, for example through elan toolchain link
 EOF
-}
-
-skill_install_path_summary() {
-  printf '%s/lean-beam\n' "$1"
 }
 
 confirm_edit() {
@@ -738,31 +734,31 @@ parse_args() {
         install_all_validated=1
         ;;
       --codex)
-        skill_selection_explicit=1
+        agent_selection_explicit=1
         install_codex_skills=1
         ;;
       --claude)
-        skill_selection_explicit=1
+        agent_selection_explicit=1
         install_claude_skills=1
         ;;
       --pi)
-        skill_selection_explicit=1
+        agent_selection_explicit=1
         install_pi_skills=1
         ;;
       --opencode)
-        skill_selection_explicit=1
+        agent_selection_explicit=1
         install_opencode_skills=1
         ;;
       --vibe)
-        skill_selection_explicit=1
+        agent_selection_explicit=1
         install_vibe_skills=1
         ;;
       --agy)
-        skill_selection_explicit=1
+        agent_selection_explicit=1
         install_agy_skills=1
         ;;
       --all-skills)
-        skill_selection_explicit=1
+        agent_selection_explicit=1
         install_codex_skills=1
         install_claude_skills=1
         install_pi_skills=1
@@ -771,7 +767,7 @@ parse_args() {
         install_agy_skills=1
         ;;
       --codex-mcp)
-        mcp_registration_explicit=1
+        agent_selection_explicit=1
         register_codex_mcp=1
         ;;
       --codex-home)
@@ -782,7 +778,7 @@ parse_args() {
         shift
         ;;
       --claude-mcp)
-        mcp_registration_explicit=1
+        agent_selection_explicit=1
         register_claude_mcp=1
         ;;
       --claude-mcp-config)
@@ -793,7 +789,7 @@ parse_args() {
         shift
         ;;
       --opencode-mcp)
-        mcp_registration_explicit=1
+        agent_selection_explicit=1
         register_opencode_mcp=1
         ;;
       --opencode-config-dir)
@@ -811,7 +807,7 @@ parse_args() {
         shift
         ;;
       --vibe-mcp)
-        mcp_registration_explicit=1
+        agent_selection_explicit=1
         register_vibe_mcp=1
         ;;
       --vibe-home)
@@ -822,7 +818,7 @@ parse_args() {
         shift
         ;;
       --agy-mcp)
-        mcp_registration_explicit=1
+        agent_selection_explicit=1
         register_agy_mcp=1
         ;;
       --agy-home)
@@ -833,7 +829,7 @@ parse_args() {
         shift
         ;;
       --all-mcp)
-        mcp_registration_explicit=1
+        agent_selection_explicit=1
         register_codex_mcp=1
         register_claude_mcp=1
         register_opencode_mcp=1
@@ -1359,47 +1355,50 @@ prompt_toolchain_selection() {
   requested_custom_toolchains=(${custom_selected[@]+"${custom_selected[@]}"})
 }
 
-prompt_skill_selection() {
+agent_menu_label() {
+  local label="$1"
+  local client_home="$2"
+  local executable="$3"
+  if [ -d "$client_home" ] || command -v "$executable" >/dev/null 2>&1; then
+    label="$label (detected)"
+  fi
+  printf '%s\n' "$label"
+}
+
+prompt_agent_selection() {
   local selection=""
   local target=""
   selection="$(prompt_agent_target_multi_choice \
-    "Agent Skills" \
-    "Lean agent skill targets to install:" \
-    "Install Lean skill" \
-    "skill" \
-    "codex|Codex ($codex_skills_home)|c" \
-    "claude|Claude Code ($claude_skills_home)|claude-code" \
-    "pi|Pi Agent ($pi_skills_home)|p pi-agent" \
-    "vibe|Mistral Vibe ($vibe_skills_home)|v mistral mistral-vibe" \
-    "opencode|OpenCode ($opencode_skills_home)|o open-code" \
-    "agy|Antigravity ($agy_skills_home)|antigravity")"
-  install_codex_skills=0
-  install_claude_skills=0
-  install_pi_skills=0
-  install_opencode_skills=0
-  install_vibe_skills=0
-  install_agy_skills=0
+    "codex|$(agent_menu_label "Codex" "$codex_home" codex)|c" \
+    "claude|$(agent_menu_label "Claude Code" "$claude_home" claude)|claude-code" \
+    "pi|$(agent_menu_label "Pi Agent" "$pi_home" pi) (skill only)|p pi-agent" \
+    "opencode|$(agent_menu_label "OpenCode" "$opencode_config_dir" opencode) (manual MCP)|o open-code" \
+    "vibe|$(agent_menu_label "Mistral Vibe" "$vibe_home" vibe) (manual MCP)|v mistral mistral-vibe" \
+    "agy|$(agent_menu_label "Antigravity" "$agy_config_dir" agy)|antigravity")"
   for target in $selection; do
     case "$target" in
-      none)
-        ;;
       codex)
         install_codex_skills=1
+        register_codex_mcp=1
         ;;
       claude)
         install_claude_skills=1
+        register_claude_mcp=1
         ;;
       pi)
         install_pi_skills=1
         ;;
       opencode)
         install_opencode_skills=1
+        register_opencode_mcp=1
         ;;
       vibe)
         install_vibe_skills=1
+        register_vibe_mcp=1
         ;;
       agy)
         install_agy_skills=1
+        register_agy_mcp=1
         ;;
     esac
   done
@@ -1412,11 +1411,8 @@ maybe_prompt_interactive_choices() {
   if [ "$toolchain_selection_explicit" -eq 0 ]; then
     prompt_toolchain_selection
   fi
-  if [ "$skill_selection_explicit" -eq 0 ]; then
-    prompt_skill_selection
-  fi
-  if [ "$mcp_registration_explicit" -eq 0 ]; then
-    prompt_mcp_registration_selection
+  if [ "$agent_selection_explicit" -eq 0 ]; then
+    prompt_agent_selection
   fi
 }
 
@@ -1541,64 +1537,53 @@ print_install_plan() {
       ! array_contains "$prepared_frontend_toolchain" ${prepared_download_toolchains[@]+"${prepared_download_toolchains[@]}"}; then
     print_field "Elan will download" "$prepared_frontend_toolchain (to build the Beam commands)"
   fi
-  if [ "$install_codex_skills" -eq 0 ] && [ "$install_claude_skills" -eq 0 ] \
-    && [ "$install_pi_skills" -eq 0 ] && [ "$install_opencode_skills" -eq 0 ] \
-    && [ "$install_vibe_skills" -eq 0 ] && [ "$install_agy_skills" -eq 0 ]; then
-    print_field "skills" "none"
-  else
-    if [ "$install_codex_skills" -eq 1 ]; then
-      print_field "Codex skills" "$(skill_install_path_summary "$codex_skills_home")"
-    fi
-    if [ "$install_claude_skills" -eq 1 ]; then
-      print_field "Claude skills" "$(skill_install_path_summary "$claude_skills_home")"
-    fi
-    if [ "$install_pi_skills" -eq 1 ]; then
-      print_field "Pi Agent skills" "$(skill_install_path_summary "$pi_skills_home")"
-    fi
-    if [ "$install_opencode_skills" -eq 1 ]; then
-      print_field "OpenCode skills" "$(skill_install_path_summary "$opencode_skills_home")"
-    fi
-    if [ "$install_vibe_skills" -eq 1 ]; then
-      print_field "Mistral Vibe skills" "$(skill_install_path_summary "$vibe_skills_home")"
-    fi
-    if [ "$install_agy_skills" -eq 1 ]; then
-      print_field "Antigravity skills" "$(skill_install_path_summary "$agy_skills_home")"
-    fi
-  fi
-  if [ "$register_codex_mcp" -eq 0 ] && [ "$register_claude_mcp" -eq 0 ] \
-    && [ "$register_opencode_mcp" -eq 0 ] && [ "$register_vibe_mcp" -eq 0 ] \
-    && [ "$register_agy_mcp" -eq 0 ]; then
-    print_field "MCP setup" "none"
-  else
-    local mcp_plan_target="$bin_home/lean-beam-mcp"
-    if [ "$mcp_toolset" = "core" ]; then
-      mcp_plan_target="$mcp_plan_target --toolset core"
-    fi
-    if [ "$register_codex_mcp" -eq 1 ]; then
-      print_field "Codex MCP" "lean-beam -> $mcp_plan_target"
-    fi
-    if [ "$register_claude_mcp" -eq 1 ]; then
-      print_field "Claude MCP" "lean-beam -> $mcp_plan_target"
-    fi
-    if [ "$register_opencode_mcp" -eq 1 ]; then
-      print_field "OpenCode MCP" "manual: opencode mcp add"
-    fi
-    if [ "$register_vibe_mcp" -eq 1 ]; then
-      print_field "Mistral Vibe MCP" "manual TOML snippet shown after install"
-    fi
-    if [ "$register_agy_mcp" -eq 1 ]; then
-      print_field "Antigravity MCP" "lean-beam -> $mcp_plan_target"
-    fi
-  fi
   print_field "source build" "$repo_root/.lake"
-  if [ "$dont_ask" -eq 0 ]; then
-    print_field "approval" "one grouped write-permission prompt"
-    if [ "$register_agy_mcp" -eq 1 ]; then
-      print_field "" "separate preview and approval for Antigravity config edits"
-    fi
-  else
-    print_field "approval" "--dont-ask supplied; safety checks still apply"
+  if [ "$install_codex_skills" -eq 1 ]; then
+    print_field "Codex skills" "$codex_skills_home/lean-beam"
   fi
+  if [ "$install_claude_skills" -eq 1 ]; then
+    print_field "Claude Code skills" "$claude_skills_home/lean-beam"
+  fi
+  if [ "$install_pi_skills" -eq 1 ]; then
+    print_field "Pi Agent skills" "$pi_skills_home/lean-beam"
+  fi
+  if [ "$install_opencode_skills" -eq 1 ]; then
+    print_field "OpenCode skills" "$opencode_skills_home/lean-beam"
+  fi
+  if [ "$install_vibe_skills" -eq 1 ]; then
+    print_field "Mistral Vibe skills" "$vibe_skills_home/lean-beam"
+  fi
+  if [ "$install_agy_skills" -eq 1 ]; then
+    print_field "Antigravity skills" "$agy_skills_home/lean-beam"
+  fi
+  if [ "$register_codex_mcp" -eq 1 ]; then
+    print_field "Codex MCP" "$codex_mcp_config"
+  fi
+  if [ "$register_claude_mcp" -eq 1 ]; then
+    print_field "Claude Code MCP" "$claude_mcp_user_config"
+    print_field "Claude Code backups" "$claude_mcp_backup_home"
+  fi
+  if [ "$register_opencode_mcp" -eq 1 ]; then
+    print_field "OpenCode MCP" "manual setup after install (opencode mcp add)"
+  fi
+  if [ "$register_vibe_mcp" -eq 1 ]; then
+    print_field "Mistral Vibe MCP" "manual setup after install ($vibe_mcp_config)"
+  fi
+  if [ "$register_agy_mcp" -eq 1 ]; then
+    if [ "$dont_ask" -eq 0 ]; then
+      print_field "Antigravity MCP" "$agy_physical_config (separate preview and approval)"
+    else
+      print_field "Antigravity MCP" "$agy_physical_config"
+    fi
+  fi
+  if [ "$mcp_toolset" = core ] && {
+    [ "$register_codex_mcp" -eq 1 ] || [ "$register_claude_mcp" -eq 1 ] ||
+    [ "$register_opencode_mcp" -eq 1 ] || [ "$register_vibe_mcp" -eq 1 ] ||
+    [ "$register_agy_mcp" -eq 1 ]
+  }; then
+    print_field "MCP toolset" "$mcp_toolset"
+  fi
+  print_field "write scope" "creates missing parent directories and temporary staging or backup entries beside the listed targets"
 }
 
 validate_runtime_payload_layout() {
@@ -1875,7 +1860,7 @@ prepare_install_environment() {
   fi
   prepare_active_installation
   maybe_prompt_interactive_choices
-  show_toolchain_plan
+  prepare_toolchain_plan
   approve_requested_writes
   ensure_install_root_ready
   acquire_install_lock
@@ -1886,10 +1871,9 @@ prepare_install_environment() {
   ensure_dir_for_install "$versions_root" "versions root"
 }
 
-show_toolchain_plan() {
+prepare_toolchain_plan() {
   resolve_prepared_toolchain_selection
   prepare_frontend_toolchain
-  print_install_plan
 }
 
 prepare_install_version() {
@@ -1997,179 +1981,36 @@ print_toolchain_list() {
   done
 }
 
-skill_state_for_summary() {
-  if [ "$1" -eq 1 ]; then
-    printf 'lean-beam installed this run\n'
-  else
-    printf 'not installed this run\n'
-  fi
-}
-
-mcp_state_for_summary() {
-  case "$1" in
-    1) printf 'registered this run\n' ;;
-    2) printf 'already registered\n' ;;
-    *) printf 'not registered this run\n' ;;
-  esac
-}
-
-print_codex_followup_hint() {
-  local skill_installed="$1"
-  local mcp_registered="$2"
-  if [ "$skill_installed" -eq 0 ] && [ "$mcp_registered" -eq 0 ]; then
-    print_field "Codex setup" "$installer_cmd --codex --codex-mcp"
-  elif [ "$skill_installed" -eq 0 ]; then
-    print_field "Codex Lean skill" "$installer_cmd --codex"
-  elif [ "$mcp_registered" -eq 0 ]; then
-    print_field "Codex MCP" "$installer_cmd --codex-mcp"
-  fi
-}
-
-print_claude_followup_hint() {
-  local skill_installed="$1"
-  local mcp_registered="$2"
-  if [ "$skill_installed" -eq 0 ] && [ "$mcp_registered" -eq 0 ]; then
-    print_field "Claude Code setup" "$installer_cmd --claude --claude-mcp"
-  elif [ "$skill_installed" -eq 0 ]; then
-    print_field "Claude Lean skill" "$installer_cmd --claude"
-  elif [ "$mcp_registered" -eq 0 ]; then
-    print_field "Claude Code MCP" "$installer_cmd --claude-mcp"
-  fi
-}
-
-print_pi_followup_hint() {
-  local skill_installed="$1"
-  if [ "$skill_installed" -eq 0 ]; then
-    print_field "Pi Agent Lean skill" "$installer_cmd --pi"
-  fi
-}
-
-print_vibe_followup_hint() {
-  local skill_installed="$1"
-  local mcp_registered="$2"
-  if [ "$skill_installed" -eq 0 ] && [ "$mcp_registered" -eq 0 ]; then
-    print_field "Mistral Vibe setup" "$installer_cmd --vibe --vibe-mcp"
-  elif [ "$skill_installed" -eq 0 ]; then
-    print_field "Mistral Vibe Lean skill" "$installer_cmd --vibe"
-  elif [ "$mcp_registered" -eq 0 ]; then
-    print_field "Mistral Vibe MCP" "$installer_cmd --vibe-mcp"
-  fi
-}
-
-print_agy_followup_hint() {
-  local skill_installed="$1"
-  local mcp_registered="$2"
-  if [ "$skill_installed" -eq 0 ] && [ "$mcp_registered" -eq 0 ]; then
-    print_field "Antigravity setup" "$installer_cmd --agy --agy-mcp"
-  elif [ "$skill_installed" -eq 0 ]; then
-    print_field "Antigravity Lean skill" "$installer_cmd --agy"
-  elif [ "$mcp_registered" -eq 0 ]; then
-    print_field "Antigravity MCP" "$installer_cmd --agy-mcp"
-  fi
-}
-
-print_opencode_followup_hint() {
-  local skill_installed="$1"
-  local mcp_ready="$2"
-  if [ "$skill_installed" -eq 0 ] && [ "$mcp_ready" -eq 0 ]; then
-    print_field "OpenCode setup" "$installer_cmd --opencode --opencode-mcp"
-  elif [ "$skill_installed" -eq 0 ]; then
-    print_field "OpenCode Lean skill" "$installer_cmd --opencode"
-  elif [ "$mcp_ready" -eq 0 ]; then
-    print_field "OpenCode MCP" "$installer_cmd --opencode-mcp"
-  fi
-}
-
-print_install_references() {
-  print_field "Lean Beam help" "$bin_home/lean-beam help"
-  print_field "MCP help" "$bin_home/lean-beam-mcp --help"
-  print_field "setup guide" "$repo_root/docs/SETUP.md"
-  print_field "workflow guide" "$repo_root/skills/lean-beam/SKILL.md"
-}
-
 print_agent_setup_summary() {
-  local codex_skill_installed=0
-  local claude_skill_installed=0
-  local pi_skill_installed=0
-  local opencode_skill_installed=0
-  local vibe_skill_installed=0
-  local agy_skill_installed=0
-  local codex_mcp_registered=0
-  local claude_mcp_registered=0
-  local opencode_mcp_manual=0
-  local vibe_mcp_manual=0
-  local agy_mcp_registered=0
-
-  if target_list_contains_prefix "Codex" ${installed_skill_targets[@]+"${installed_skill_targets[@]}"}; then
-    codex_skill_installed=1
+  local agent=""
+  local skill=""
+  local mcp=""
+  if [ -n "${installed_skill_targets[*]-}${registered_mcp_targets[*]-}${manual_mcp_targets[*]-}" ] ||
+    { [ "$register_agy_mcp" -eq 1 ] && [ "$agy_plan_token" = noop ]; }; then
+    print_section "$style_green" "Agent Setup This Run"
+    for agent in "Codex" "Claude Code" "Pi Agent" "OpenCode" "Mistral Vibe" "Antigravity"; do
+      skill=""
+      mcp=""
+      if target_list_contains_prefix "$agent" ${installed_skill_targets[@]+"${installed_skill_targets[@]}"}; then
+        skill="Lean skill installed"
+      fi
+      if target_list_contains_prefix "$agent" ${registered_mcp_targets[@]+"${registered_mcp_targets[@]}"}; then
+        mcp="MCP: registered this run"
+      elif target_list_contains_prefix "$agent" ${manual_mcp_targets[@]+"${manual_mcp_targets[@]}"}; then
+        mcp="MCP: manual setup below"
+      elif [ "$agent" = Antigravity ] && [ "$register_agy_mcp" -eq 1 ] && [ "$agy_plan_token" = noop ]; then
+        mcp="MCP: already registered"
+      fi
+      if [ -n "$skill" ] && [ -n "$mcp" ]; then
+        skill="$skill, "
+      fi
+      if [ -n "$skill$mcp" ]; then
+        print_field "$agent" "$skill$mcp"
+      fi
+    done
   fi
-  if target_list_contains_prefix "Claude Code" ${installed_skill_targets[@]+"${installed_skill_targets[@]}"}; then
-    claude_skill_installed=1
-  fi
-  if target_list_contains_prefix "Pi Agent" ${installed_skill_targets[@]+"${installed_skill_targets[@]}"}; then
-    pi_skill_installed=1
-  fi
-  if target_list_contains_prefix "OpenCode" ${installed_skill_targets[@]+"${installed_skill_targets[@]}"}; then
-    opencode_skill_installed=1
-  fi
-  if target_list_contains_prefix "Mistral Vibe" ${installed_skill_targets[@]+"${installed_skill_targets[@]}"}; then
-    vibe_skill_installed=1
-  fi
-  if target_list_contains_prefix "Antigravity" ${installed_skill_targets[@]+"${installed_skill_targets[@]}"}; then
-    agy_skill_installed=1
-  fi
-  if target_list_contains_prefix "Codex" ${registered_mcp_targets[@]+"${registered_mcp_targets[@]}"}; then
-    codex_mcp_registered=1
-  fi
-  if target_list_contains_prefix "Claude Code" ${registered_mcp_targets[@]+"${registered_mcp_targets[@]}"}; then
-    claude_mcp_registered=1
-  fi
-  if target_list_contains_prefix "OpenCode" ${manual_mcp_targets[@]+"${manual_mcp_targets[@]}"}; then
-    opencode_mcp_manual=1
-  fi
-  if target_list_contains_prefix "Mistral Vibe" ${manual_mcp_targets[@]+"${manual_mcp_targets[@]}"}; then
-    vibe_mcp_manual=1
-  fi
-  if [ "$agy_plan_token" = noop ]; then
-    agy_mcp_registered=2
-  elif target_list_contains_prefix "Antigravity" ${registered_mcp_targets[@]+"${registered_mcp_targets[@]}"}; then
-    agy_mcp_registered=1
-  fi
-
-  print_section "$style_green" "Agent Setup This Run"
-  print_field "scope" "changes and registration checks performed this run"
-  print_field "Codex" "skills: $(skill_state_for_summary "$codex_skill_installed"); MCP: $(mcp_state_for_summary "$codex_mcp_registered")"
-  print_field "Claude Code" "skills: $(skill_state_for_summary "$claude_skill_installed"); MCP: $(mcp_state_for_summary "$claude_mcp_registered")"
-  print_field "Pi Agent" "skills: $(skill_state_for_summary "$pi_skill_installed"); MCP: unsupported"
-  if [ "$opencode_mcp_manual" -eq 1 ]; then
-    print_field "OpenCode" "skills: $(skill_state_for_summary "$opencode_skill_installed"); MCP: opencode mcp add shown this run"
-  else
-    print_field "OpenCode" "skills: $(skill_state_for_summary "$opencode_skill_installed"); MCP: not registered this run"
-  fi
-  if [ "$vibe_mcp_manual" -eq 1 ]; then
-    print_field "Mistral Vibe" "skills: $(skill_state_for_summary "$vibe_skill_installed"); MCP: manual config snippet shown this run"
-  else
-    print_field "Mistral Vibe" "skills: $(skill_state_for_summary "$vibe_skill_installed"); MCP: not registered this run"
-  fi
-  print_field "Antigravity" "skills: $(skill_state_for_summary "$agy_skill_installed"); MCP: $(mcp_state_for_summary "$agy_mcp_registered")"
-  print_field "MCP restart" "restart active MCP client sessions to use this runtime"
-  print_field "setup hints" "optional; existing client setup may already be complete"
-  print_field "setup locations" "retain any client-home overrides when rerunning a hint"
-  print_codex_followup_hint "$codex_skill_installed" "$codex_mcp_registered"
-  print_claude_followup_hint "$claude_skill_installed" "$claude_mcp_registered"
-  print_pi_followup_hint "$pi_skill_installed"
-  print_opencode_followup_hint "$opencode_skill_installed" "$opencode_mcp_manual"
-  print_vibe_followup_hint "$vibe_skill_installed" "$vibe_mcp_manual"
-  print_agy_followup_hint "$agy_skill_installed" "$agy_mcp_registered"
-  if [ "$codex_skill_installed" -eq 0 ] && [ "$codex_mcp_registered" -eq 0 ] \
-    && [ "$claude_skill_installed" -eq 0 ] && [ "$claude_mcp_registered" -eq 0 ] \
-    && [ "$pi_skill_installed" -eq 0 ] \
-    && [ "$opencode_skill_installed" -eq 0 ] && [ "$opencode_mcp_manual" -eq 0 ] \
-    && [ "$vibe_skill_installed" -eq 0 ] && [ "$vibe_mcp_manual" -eq 0 ] \
-    && [ "$agy_skill_installed" -eq 0 ] && [ "$agy_mcp_registered" -eq 0 ]; then
-    print_field "all agents" "$installer_cmd --all-skills --all-mcp"
-  fi
-  print_install_references
+  print_field "inspect agents" "lean-beam doctor clients"
+  print_field "configure agents" "$installer_cmd --help"
 }
 
 toml_basic_string_escape() {
@@ -2213,6 +2054,7 @@ print_install_summary() {
   print_field "runtime" "$current_root"
   print_toolchain_list "Beam installed for" "$@"
   print_field "shell PATH" "$(install_path_status)"
+  print_field "MCP restart" "restart active MCP client sessions to use this runtime"
   print_agent_setup_summary
   print_manual_mcp_steps
 }

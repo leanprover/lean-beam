@@ -60,6 +60,7 @@ export PI_CODING_AGENT_DIR="$tmp_root/pi-agent"
 export OPENCODE_CONFIG_DIR="$tmp_root/opencode"
 export VIBE_HOME="$tmp_root/vibe"
 export BEAM_AGY_HOME="$tmp_root/agy-home"
+export NO_COLOR=1
 export BEAM_INSTALL_ROOT="$tmp_root/install-root"
 unset CLAUDE_CONFIG_DIR
 
@@ -441,13 +442,13 @@ invalid_approval_transcript="$tmp_root/install-invalid-approval-transcript"
 mkdir -p "$invalid_approval_home"
 if beam_install_run_interactive_from_source \
     "$invalid_approval_transcript" "$invalid_approval_home" "$invalid_approval_install_root" \
-    $'\n\n\nmaybe\n'; then
+    $'\n\nmaybe\n'; then
   echo "expected interactive install to reject an unknown write approval response" >&2
   cat "$invalid_approval_transcript" >&2
   exit 1
 fi
-assert_contains "$invalid_approval_transcript" 'Write Locations'
-assert_contains "$invalid_approval_transcript" 'Allow lean-beam to write to these locations?'
+assert_contains "$invalid_approval_transcript" 'Install Plan'
+assert_contains_literal "$invalid_approval_transcript" 'Allow lean-beam to write to these locations? [y/N]'
 assert_contains "$invalid_approval_transcript" 'unknown write-permission response: maybe'
 assert_not_exists "$invalid_approval_install_root"
 remove_tmp_file "$invalid_approval_transcript"
@@ -458,18 +459,18 @@ change_alias_transcript="$tmp_root/install-change-alias-transcript"
 mkdir -p "$change_alias_home"
 if beam_install_run_interactive_from_source \
     "$change_alias_transcript" "$change_alias_home" "$change_alias_install_root" \
-    $'\n\n\nc\n\n\nN\n'; then
+    $'\n\nc\n\n\nN\n'; then
   echo "expected interactive install to stop after change alias then denied write permission" >&2
   cat "$change_alias_transcript" >&2
   exit 1
 fi
-assert_contains "$change_alias_transcript" 'Write Locations'
+assert_contains "$change_alias_transcript" 'Install Plan'
 assert_contains "$change_alias_transcript" 'Change Locations'
 assert_contains_literal "$change_alias_transcript" "Command directory [$change_alias_home/.local/bin]"
 assert_contains_literal "$change_alias_transcript" "Runtime install root [$change_alias_install_root]"
-assert_contains_literal "$change_alias_transcript" "Command directory: $change_alias_home/.local/bin"
-assert_contains_literal "$change_alias_transcript" "Runtime root: $change_alias_install_root"
-assert_contains "$change_alias_transcript" 'cancelled before: Write Locations'
+assert_contains "$change_alias_transcript" "commands .*$change_alias_home/.local/bin"
+assert_contains "$change_alias_transcript" "runtime .*$change_alias_install_root"
+assert_contains "$change_alias_transcript" 'cancelled before installation'
 assert_not_exists "$change_alias_install_root"
 remove_tmp_file "$change_alias_transcript"
 
@@ -481,20 +482,20 @@ test_agy_selection_aliases() {
   mkdir -p "$selection_home"
   for choice in agy antigravity a all; do
     if beam_install_run_interactive_from_source "$transcript" "$selection_home" "$selection_root" \
-        $'\n'"$choice"$'\n'"$choice"$'\nN\n'; then
+        $'\n'"$choice"$'\nN\n'; then
       echo "expected interactive install to stop when write permission is denied" >&2
       return 1
     fi
-    assert_contains "$transcript" 'cancelled before: Write Locations'
+    assert_contains "$transcript" 'cancelled before installation'
     python3 - "$transcript" "$choice" <<'PY'
 from pathlib import Path
 import re
 import sys
 
 transcript = Path(sys.argv[1]).read_text()
-plan = transcript.split("Install Plan", 1)[1].split("Write Locations", 1)[0]
+plan = transcript.split("Install Plan", 1)[1].split("Allow lean-beam", 1)[0]
 labels = set(re.findall(r"^  (\w+(?: \w+)* (?:skills|MCP))\s+", plan, re.MULTILINE))
-skills = {"Codex", "Claude", "Pi Agent", "OpenCode", "Mistral Vibe", "Antigravity"}
+skills = {"Codex", "Claude Code", "Pi Agent", "OpenCode", "Mistral Vibe", "Antigravity"}
 clients = skills - {"Pi Agent"}
 expected = {"Antigravity skills", "Antigravity MCP"}
 if sys.argv[2] in ("a", "all"):
@@ -896,24 +897,22 @@ interactive_home="$tmp_root/interactive-home"
 interactive_install_root="$tmp_root/interactive-install-root"
 interactive_transcript="$tmp_root/install-interactive-transcript"
 mkdir -p "$interactive_home"
-if ! beam_install_run_interactive_from_source "$interactive_transcript" "$interactive_home" "$interactive_install_root" $'\n\n\nY\n'; then
+if ! beam_install_run_interactive_from_source "$interactive_transcript" "$interactive_home" "$interactive_install_root" $'\n\nY\n'; then
   echo "expected interactive default install to succeed" >&2
   cat "$interactive_transcript" >&2
   exit 1
 fi
 assert_contains "$interactive_transcript" 'Build Beam for'
-assert_contains "$interactive_transcript" 'Lean agent skill targets to install'
-assert_contains "$interactive_transcript" 'MCP clients'
-assert_contains "$interactive_transcript" 'commands'
-assert_contains "$interactive_transcript" 'Write Locations'
-assert_contains "$interactive_transcript" 'Lean Beam will create or update the following locations:'
-assert_contains "$interactive_transcript" 'Command directory'
-assert_contains "$interactive_transcript" 'Runtime root'
+assert_contains "$interactive_transcript" 'Configure coding agents'
+assert_contains "$interactive_transcript" 'Install Plan'
+assert_not_contains "$interactive_transcript" 'Write Locations'
 assert_not_contains "$interactive_transcript" 'Bundle cache'
-assert_contains "$interactive_transcript" 'Source build output'
-assert_contains "$interactive_transcript" 'Allow lean-beam to write to these locations?'
+assert_contains "$interactive_transcript" 'source build'
+assert_contains_literal "$interactive_transcript" 'Allow lean-beam to write to these locations? [y/N]'
 assert_contains "$interactive_transcript" 'building beam runtime artifacts'
 assert_contains "$interactive_transcript" 'MCP restart'
+assert_contains "$interactive_transcript" 'lean-beam doctor clients'
+assert_not_contains "$interactive_transcript" 'Agent Setup This Run'
 assert_not_contains "$interactive_transcript" 'Allow this edit?'
 assert_file "$interactive_install_root/.lean-beam-install-root"
 assert_file "$interactive_home/.local/bin/lean-beam"
@@ -921,6 +920,13 @@ assert_not_exists "$interactive_home/.codex"
 assert_not_exists "$interactive_home/.claude"
 assert_not_exists "$interactive_home/.pi"
 assert_not_exists "$interactive_home/.config/opencode"
+assert_not_exists "$CODEX_HOME"
+assert_not_exists "$CLAUDE_HOME"
+assert_not_exists "$PI_CODING_AGENT_DIR"
+assert_not_exists "$OPENCODE_CONFIG_DIR"
+assert_not_exists "$VIBE_HOME"
+assert_not_exists "$BEAM_AGY_HOME"
+assert_not_exists "$interactive_home/.claude.json"
 remove_tmp_file "$interactive_transcript"
 
 run_step "Antigravity MCP config validation, writes, and approvals" test_agy_mcp_config
@@ -937,21 +943,21 @@ beam_install_setup_mcp_cli_stubs "$interactive_mcp_stub_bin" "$interactive_mcp_s
 if BEAM_TEST_MCP_STUB_LOG="$interactive_mcp_stub_log" PATH="$interactive_mcp_stub_bin:$PATH" \
     beam_install_run_interactive_from_source \
       "$interactive_claude_transcript" "$interactive_claude_home" "$interactive_claude_install_root" \
-      $'\n\n3\nchange\n\n\n'"$interactive_claude_config"$'\nN\n'; then
+      $'\nclaude\nchange\n\n\n\n'"$interactive_claude_config"$'\nN\n'; then
   echo "expected interactive Claude MCP install to stop when write permission is denied" >&2
   cat "$interactive_claude_transcript" >&2
   exit 1
 fi
-assert_contains "$interactive_claude_transcript" 'Write Locations'
+assert_contains "$interactive_claude_transcript" 'Install Plan'
 assert_contains "$interactive_claude_transcript" 'Change Locations'
 assert_contains "$interactive_claude_transcript" 'Command directory'
 assert_contains "$interactive_claude_transcript" 'Runtime install root'
 assert_contains_literal "$interactive_claude_transcript" \
   "Claude Code user config [$interactive_claude_home/.claude.json]"
-assert_contains_literal "$interactive_claude_transcript" "$interactive_claude_config"
-assert_contains_literal "$interactive_claude_transcript" "Claude Code config: $interactive_claude_config"
-assert_contains "$interactive_claude_transcript" 'Allow lean-beam to write to these locations?'
-assert_contains "$interactive_claude_transcript" 'cancelled before: Write Locations'
+assert_contains "$interactive_claude_transcript" "Claude Code MCP .*$interactive_claude_config"
+assert_not_exists "$interactive_claude_config_home"
+assert_contains_literal "$interactive_claude_transcript" 'Allow lean-beam to write to these locations? [y/N]'
+assert_contains "$interactive_claude_transcript" 'cancelled before installation'
 assert_not_exists "$interactive_claude_install_root"
 assert_not_exists "$interactive_claude_home/.claude.json"
 remove_tmp_file "$interactive_claude_transcript"
@@ -965,21 +971,21 @@ interactive_codex_transcript="$tmp_root/install-interactive-codex-transcript"
 mkdir -p "$interactive_codex_home"
 if beam_install_run_interactive_from_source \
     "$interactive_codex_transcript" "$interactive_codex_home" "$interactive_codex_install_root" \
-    $'\n\n2\nchange\n'"$interactive_codex_custom_bin"$'\n'"$interactive_codex_custom_runtime"$'\n'"$interactive_codex_custom_home"$'\nN\n'; then
+    $'\ncodex\nchange\n'"$interactive_codex_custom_bin"$'\n'"$interactive_codex_custom_runtime"$'\n'"$interactive_codex_custom_home"$'\nN\n'; then
   echo "expected interactive Codex MCP install to stop when write permission is denied" >&2
   cat "$interactive_codex_transcript" >&2
   exit 1
 fi
-assert_contains "$interactive_codex_transcript" 'Write Locations'
+assert_contains "$interactive_codex_transcript" 'Install Plan'
 assert_contains "$interactive_codex_transcript" 'Change Locations'
 assert_contains_literal "$interactive_codex_transcript" "Command directory [$interactive_codex_home/.local/bin]"
 assert_contains_literal "$interactive_codex_transcript" "Runtime install root [$interactive_codex_install_root]"
 assert_contains_literal "$interactive_codex_transcript" "Codex home [$CODEX_HOME]"
-assert_contains_literal "$interactive_codex_transcript" "Command directory: $interactive_codex_custom_bin"
-assert_contains_literal "$interactive_codex_transcript" "Runtime root: $interactive_codex_custom_runtime"
-assert_contains_literal "$interactive_codex_transcript" "Codex home: $interactive_codex_custom_home"
-assert_contains_literal "$interactive_codex_transcript" "Codex config: $interactive_codex_custom_home/config.toml"
-assert_contains "$interactive_codex_transcript" 'cancelled before: Write Locations'
+assert_contains "$interactive_codex_transcript" "commands .*$interactive_codex_custom_bin"
+assert_contains "$interactive_codex_transcript" "runtime .*$interactive_codex_custom_runtime"
+assert_contains "$interactive_codex_transcript" "Codex skills .*$interactive_codex_custom_home/skills/lean-beam"
+assert_contains "$interactive_codex_transcript" "Codex MCP .*$interactive_codex_custom_home/config.toml"
+assert_contains "$interactive_codex_transcript" 'cancelled before installation'
 assert_not_exists "$interactive_codex_custom_bin"
 assert_not_exists "$interactive_codex_custom_runtime"
 assert_not_exists "$interactive_codex_custom_home"
@@ -993,22 +999,20 @@ interactive_opencode_transcript="$tmp_root/install-interactive-opencode-transcri
 mkdir -p "$interactive_opencode_home"
 if beam_install_run_interactive_from_source \
     "$interactive_opencode_transcript" "$interactive_opencode_home" "$interactive_opencode_install_root" \
-    $'\n\n4\nchange\n'"$interactive_opencode_custom_bin"$'\n'"$interactive_opencode_custom_runtime"$'\nN\n'; then
+    $'\nopencode\nchange\n'"$interactive_opencode_custom_bin"$'\n'"$interactive_opencode_custom_runtime"$'\n\nN\n'; then
   echo "expected interactive OpenCode MCP install to stop when write permission is denied" >&2
   cat "$interactive_opencode_transcript" >&2
   exit 1
 fi
-assert_contains "$interactive_opencode_transcript" 'Write Locations'
+assert_contains "$interactive_opencode_transcript" 'Install Plan'
 assert_contains "$interactive_opencode_transcript" 'Change Locations'
 assert_contains_literal "$interactive_opencode_transcript" "Command directory [$interactive_opencode_home/.local/bin]"
 assert_contains_literal "$interactive_opencode_transcript" "Runtime install root [$interactive_opencode_install_root]"
-assert_contains_literal "$interactive_opencode_transcript" "Command directory: $interactive_opencode_custom_bin"
-assert_contains_literal "$interactive_opencode_transcript" "Runtime root: $interactive_opencode_custom_runtime"
-assert_contains "$interactive_opencode_transcript" 'Manual follow-up'
-assert_contains_literal "$interactive_opencode_transcript" 'OpenCode MCP registration requires manual steps after install.'
-assert_not_contains "$interactive_opencode_transcript" 'Run after install: opencode mcp add'
-assert_not_contains "$interactive_opencode_transcript" 'MCP command:'
-assert_contains "$interactive_opencode_transcript" 'cancelled before: Write Locations'
+assert_contains "$interactive_opencode_transcript" "commands .*$interactive_opencode_custom_bin"
+assert_contains "$interactive_opencode_transcript" "runtime .*$interactive_opencode_custom_runtime"
+assert_contains "$interactive_opencode_transcript" 'OpenCode MCP .*manual setup after install'
+assert_not_contains "$interactive_opencode_transcript" 'Manual Step Required'
+assert_contains "$interactive_opencode_transcript" 'cancelled before installation'
 assert_not_exists "$interactive_opencode_custom_bin"
 assert_not_exists "$interactive_opencode_custom_runtime"
 remove_tmp_file "$interactive_opencode_transcript"
@@ -1021,20 +1025,20 @@ interactive_vibe_transcript="$tmp_root/install-interactive-vibe-transcript"
 mkdir -p "$interactive_vibe_home"
 if beam_install_run_interactive_from_source \
     "$interactive_vibe_transcript" "$interactive_vibe_home" "$interactive_vibe_install_root" \
-    $'\n\n5\nchange\n'"$interactive_vibe_custom_bin"$'\n'"$interactive_vibe_custom_runtime"$'\nN\n'; then
+    $'\nvibe\nchange\n'"$interactive_vibe_custom_bin"$'\n'"$interactive_vibe_custom_runtime"$'\n\nN\n'; then
   echo "expected interactive Mistral Vibe MCP install to stop when write permission is denied" >&2
   cat "$interactive_vibe_transcript" >&2
   exit 1
 fi
-assert_contains "$interactive_vibe_transcript" 'Write Locations'
+assert_contains "$interactive_vibe_transcript" 'Install Plan'
 assert_contains "$interactive_vibe_transcript" 'Change Locations'
 assert_contains_literal "$interactive_vibe_transcript" "Command directory [$interactive_vibe_home/.local/bin]"
 assert_contains_literal "$interactive_vibe_transcript" "Runtime install root [$interactive_vibe_install_root]"
-assert_contains_literal "$interactive_vibe_transcript" "Command directory: $interactive_vibe_custom_bin"
-assert_contains_literal "$interactive_vibe_transcript" "Runtime root: $interactive_vibe_custom_runtime"
-assert_contains "$interactive_vibe_transcript" 'Manual follow-up'
-assert_contains_literal "$interactive_vibe_transcript" 'Mistral Vibe MCP registration requires manual steps after install.'
-assert_contains "$interactive_vibe_transcript" 'cancelled before: Write Locations'
+assert_contains "$interactive_vibe_transcript" "commands .*$interactive_vibe_custom_bin"
+assert_contains "$interactive_vibe_transcript" "runtime .*$interactive_vibe_custom_runtime"
+assert_contains "$interactive_vibe_transcript" 'Mistral Vibe MCP .*manual setup after install'
+assert_not_contains "$interactive_vibe_transcript" 'Manual Step Required'
+assert_contains "$interactive_vibe_transcript" 'cancelled before installation'
 assert_not_exists "$interactive_vibe_custom_bin"
 assert_not_exists "$interactive_vibe_custom_runtime"
 remove_tmp_file "$interactive_vibe_transcript"
@@ -1049,24 +1053,57 @@ mkdir -p "$interactive_agy_home"
 if BEAM_TEST_MCP_STUB_LOG="$interactive_mcp_stub_log" PATH="$interactive_mcp_stub_bin:$PATH" \
     beam_install_run_interactive_from_source \
       "$interactive_agy_transcript" "$interactive_agy_home" "$interactive_agy_install_root" \
-      $'\n\n6\nchange\n'"$interactive_agy_custom_bin"$'\n'"$interactive_agy_custom_runtime"$'\n'"$interactive_agy_custom_home"$'\nN\n'; then
+      $'\nagy\nchange\n'"$interactive_agy_custom_bin"$'\n'"$interactive_agy_custom_runtime"$'\n'"$interactive_agy_custom_home"$'\nN\n'; then
   echo "expected interactive Antigravity MCP install to stop when write permission is denied" >&2
   cat "$interactive_agy_transcript" >&2
   exit 1
 fi
-assert_contains "$interactive_agy_transcript" 'Write Locations'
+assert_contains "$interactive_agy_transcript" 'Install Plan'
 assert_contains "$interactive_agy_transcript" 'Change Locations'
 assert_contains_literal "$interactive_agy_transcript" "Command directory [$interactive_agy_home/.local/bin]"
 assert_contains_literal "$interactive_agy_transcript" "Runtime install root [$interactive_agy_install_root]"
 assert_contains_literal "$interactive_agy_transcript" "Antigravity home [$BEAM_AGY_HOME]"
-assert_contains_literal "$interactive_agy_transcript" "Antigravity home: $interactive_agy_custom_home"
-assert_contains_literal "$interactive_agy_transcript" \
-  "Antigravity config: $(cd -P "$tmp_root" && pwd)/interactive-agy-sandbox/.gemini/config/mcp_config.json"
-assert_contains "$interactive_agy_transcript" 'cancelled before: Write Locations'
+assert_contains "$interactive_agy_transcript" "Antigravity skills .*$interactive_agy_custom_home/.gemini/config/skills/lean-beam"
+assert_contains "$interactive_agy_transcript" \
+  "Antigravity MCP .*$(cd -P "$tmp_root" && pwd)/interactive-agy-sandbox/.gemini/config/mcp_config.json"
+assert_contains "$interactive_agy_transcript" 'cancelled before installation'
 assert_not_exists "$interactive_agy_custom_bin"
 assert_not_exists "$interactive_agy_custom_runtime"
 assert_not_exists "$interactive_agy_custom_home"
 remove_tmp_file "$interactive_agy_transcript"
+
+test_interactive_agent_setup() {
+  local agent_home="$tmp_root/selected-agents"
+  local transcript="$tmp_root/selected-agents-transcript"
+  local runtime="$tmp_root/selected-agents-runtime"
+  local cmd="$agent_home/.local/bin/lean-beam-mcp"
+  mkdir -p "$agent_home/.pi/agent"
+  if ! CODEX_HOME="$agent_home/.codex" PI_CODING_AGENT_DIR="$agent_home/.pi/agent" \
+      OPENCODE_CONFIG_DIR="$agent_home/opencode" VIBE_HOME="$agent_home/.vibe" \
+      BEAM_TEST_MCP_STUB_LOG="$interactive_mcp_stub_log" PATH="$interactive_mcp_stub_bin:$PATH" \
+      beam_install_run_interactive_from_source "$transcript" "$agent_home" "$runtime" \
+        $'codex,pi,opencode,vibe\ny\n' --toolchain "$toolchain"; then
+    cat "$transcript" >&2
+    return 1
+  fi
+  assert_contains_literal "$transcript" 'Codex (detected)'
+  assert_contains_literal "$transcript" 'Pi Agent (detected) (skill only)'
+  assert_contains "$transcript" 'Codex .*Lean skill installed, MCP: registered this run'
+  assert_contains "$transcript" 'Pi Agent .*Lean skill installed'
+  assert_not_contains "$transcript" 'Pi Agent .*MCP:'
+  assert_contains "$transcript" 'Manual Step Required: OpenCode MCP'
+  assert_contains "$transcript" 'Manual Step Required: Mistral Vibe MCP'
+  assert_contains_literal "$interactive_mcp_stub_log" "codex|mcp|add|lean-beam|--|$cmd|CODEX_HOME=$agent_home/.codex"
+  assert_file "$agent_home/.codex/skills/lean-beam/SKILL.md"
+  assert_file "$agent_home/.pi/agent/skills/lean-beam/SKILL.md"
+  assert_file "$agent_home/opencode/skills/lean-beam/SKILL.md"
+  assert_file "$agent_home/.vibe/skills/lean-beam/SKILL.md"
+  assert_not_exists "$agent_home/opencode/opencode.json"
+  assert_not_exists "$agent_home/.vibe/config.toml"
+  remove_tmp_file "$transcript"
+}
+
+run_step "interactive agent skill and MCP setup" test_interactive_agent_setup
 
 printf '[%s] installer admission and interactive plans finished in %ss\n' \
   "$BEAM_TEST_SUITE" "$(( $(date +%s) - install_admission_start ))"

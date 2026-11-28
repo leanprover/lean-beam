@@ -140,7 +140,7 @@ cd lean-beam
 From a Lean Beam checkout, run one installer command that matches how you plan to use it:
 
 ```bash
-./scripts/install-beam.sh            # interactive toolchain, skill, and MCP selection
+./scripts/install-beam.sh            # interactive Lean version and coding agent selection
 ./scripts/install-beam.sh --codex    # wrappers plus Codex skills
 ./scripts/install-beam.sh --claude   # wrappers plus Claude Code skills
 ./scripts/install-beam.sh --pi       # wrappers plus Pi Agent skills
@@ -150,21 +150,25 @@ From a Lean Beam checkout, run one installer command that matches how you plan t
 ./scripts/install-beam.sh --all-skills # wrappers plus every supported agent skill
 ```
 
-The default installer is interactive: it asks which Lean toolchains, agent skills, and
-MCP client registrations to set up. It then asks for approval of the Beam runtime and wrapper
-directories, selected skill locations, and selected MCP config locations. Antigravity config
-edits have a separate preview and approval. For non-interactive scripts, pass `--dont-ask`; this only skips prompts for requested Beam-owned
-install/config paths and does not allow replacing unrelated user files.
-
-The final **Agent Setup This Run** summary reports only actions performed by that invocation.
-“Not registered this run” also covers skipped or unrequested registration; it does not mean that
-an existing MCP registration is absent. The installer does not inspect existing client configuration
-for this summary, and its setup hints are optional. Retain any client-home overrides when rerunning
-a hint. For a read-only inspection of client setup, use `lean-beam doctor clients`.
-
 Press Enter to build Beam for compatible Lean versions already installed through Elan, including
 release candidates. To use a different set, enter the exact versions your projects use. Each
 install replaces the complete selection.
+
+After choosing Lean versions, use **Configure coding agents** to select agents by number or
+enter short names such as `codex, pi`. The menu marks an agent as detected if its home directory
+exists or its executable is on `PATH`. Press Enter to skip agent setup. Each selection installs
+the Lean skill and sets up MCP where supported. Pi Agent gets the skill only. OpenCode and
+Mistral Vibe get manual MCP instructions after installation. An agent-selection flag such as
+`--codex` or `--claude-mcp` skips this menu and performs the requested actions.
+
+The **Install Plan** lists the selected Lean versions and write locations before asking for
+approval. Enter `change` to edit locations and review the updated plan. Antigravity config edits
+have a separate diff preview and confirmation. For unattended installs, `--dont-ask` skips
+confirmation while keeping the installer’s checks for Beam-owned paths and files.
+
+The final **Agent Setup This Run** summary shows the agents configured or checked during that run.
+Use `lean-beam doctor clients` to inspect current client setup and `./scripts/install-beam.sh --help`
+for the available agent flags.
 
 These forms install:
 
@@ -1233,8 +1237,8 @@ For sandboxed config locations, pass the target paths explicitly:
 ```
 
 The same Codex, Claude, Mistral Vibe, and Antigravity overrides are available as `CODEX_HOME`,
-`BEAM_CLAUDE_MCP_CONFIG`, `VIBE_HOME`, and `BEAM_AGY_HOME`. Interactive installs can also choose `change` at the
-write-location prompt before approving writes.
+`BEAM_CLAUDE_MCP_CONFIG`, `VIBE_HOME`, and `BEAM_AGY_HOME`. Interactive installs can also enter
+`change` at the **Install Plan** confirmation.
 
 ## Slow Or Offline Installs
 

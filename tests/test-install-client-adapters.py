@@ -133,7 +133,7 @@ parse_args --claude-mcp "$@"
 approve_requested_writes
 """, *config_arg, reply="y\n", CLAUDE_CONFIG_DIR=value)
                     self.assert_failure(result, "CLAUDE_CONFIG_DIR is set; unset it")
-                    self.assertNotIn("Write Locations", result.stdout + result.stderr)
+                    self.assertNotIn("Install Plan", result.stdout + result.stderr)
                     self.assertEqual(list(self.home.iterdir()), [])
                     self.assertFalse((self.root / "native-claude").exists())
                     self.assertFalse((self.root / "custom").exists())
