@@ -112,13 +112,49 @@ def validated_toolchains(root: Path) -> list[str]:
     return validated
 
 
-def main() -> int:
+def toolchain_version_key(toolchain: str) -> tuple[int, int, int, int, int]:
+    match = canonical_toolchain_re.fullmatch(toolchain)
+    if match is None:
+        raise ValueError(f"expected a canonical Lean toolchain: {toolchain}")
+    rc = match.group("rc")
+    return (
+        int(match.group("major")),
+        int(match.group("minor")),
+        int(match.group("patch")),
+        1 if rc is None else 0,
+        int(rc) if rc is not None else 0,
+    )
+
+
+def older_and_pinned_toolchains(root: Path) -> tuple[str, str]:
+    validated = validated_toolchains(root)
+    pinned = (root / "lean-toolchain").read_text(encoding="utf-8").strip()
+    others = [toolchain for toolchain in validated if toolchain != pinned]
+    if not others:
+        raise ValueError(
+            f"{root / 'validated-lean-toolchains'}: expected at least one validated Lean toolchain "
+            "distinct from the pinned default"
+        )
+    return min(others, key=toolchain_version_key), pinned
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    root = Path(__file__).resolve().parent.parent
     try:
-        toolchains = validated_toolchains(Path(__file__).resolve().parent.parent)
+        if not args:
+            print(json.dumps(validated_toolchains(root), separators=(",", ":")))
+        elif args == ["--oldest-other"]:
+            oldest, _ = older_and_pinned_toolchains(root)
+            print(oldest)
+        elif args == ["--construction-pair"]:
+            oldest, pinned = older_and_pinned_toolchains(root)
+            print(json.dumps([oldest, pinned], separators=(",", ":")))
+        else:
+            raise ValueError(f"unexpected arguments: {' '.join(args)}")
     except (OSError, ValueError) as error:
         print(f"toolchain CI matrix: {error}", file=sys.stderr)
         return 1
-    print(json.dumps(toolchains, separators=(",", ":")))
     return 0
 
 
