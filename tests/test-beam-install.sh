@@ -61,6 +61,7 @@ export OPENCODE_CONFIG_DIR="$tmp_root/opencode"
 export VIBE_HOME="$tmp_root/vibe"
 export BEAM_AGY_HOME="$tmp_root/agy-home"
 export BEAM_INSTALL_ROOT="$tmp_root/install-root"
+unset CLAUDE_CONFIG_DIR
 
 mkdir -p "$HOME" "$BEAM_INSTALL_ROOT"
 
@@ -1004,14 +1005,13 @@ remove_tmp_file "$interactive_opencode_transcript"
 
 interactive_vibe_home="$tmp_root/interactive-vibe-home"
 interactive_vibe_install_root="$tmp_root/interactive-vibe-install-root"
-interactive_vibe_custom_home="$tmp_root/interactive-vibe-sandbox"
 interactive_vibe_custom_bin="$tmp_root/interactive-vibe-bin"
 interactive_vibe_custom_runtime="$tmp_root/interactive-vibe-runtime"
 interactive_vibe_transcript="$tmp_root/install-interactive-vibe-transcript"
 mkdir -p "$interactive_vibe_home"
 if beam_install_run_interactive_from_source \
     "$interactive_vibe_transcript" "$interactive_vibe_home" "$interactive_vibe_install_root" \
-    $'\n\n5\nchange\n'"$interactive_vibe_custom_bin"$'\n'"$interactive_vibe_custom_runtime"$'\n'"$interactive_vibe_custom_home"$'\nN\n'; then
+    $'\n\n5\nchange\n'"$interactive_vibe_custom_bin"$'\n'"$interactive_vibe_custom_runtime"$'\nN\n'; then
   echo "expected interactive Mistral Vibe MCP install to stop when write permission is denied" >&2
   cat "$interactive_vibe_transcript" >&2
   exit 1
@@ -1020,13 +1020,13 @@ assert_contains "$interactive_vibe_transcript" 'Write Locations'
 assert_contains "$interactive_vibe_transcript" 'Change Locations'
 assert_contains_literal "$interactive_vibe_transcript" "Command directory [$interactive_vibe_home/.local/bin]"
 assert_contains_literal "$interactive_vibe_transcript" "Runtime install root [$interactive_vibe_install_root]"
-assert_contains_literal "$interactive_vibe_transcript" "Mistral Vibe home [$VIBE_HOME]"
-assert_contains_literal "$interactive_vibe_transcript" "Mistral Vibe home: $interactive_vibe_custom_home"
-assert_contains_literal "$interactive_vibe_transcript" "Mistral Vibe config: $interactive_vibe_custom_home/config.toml"
+assert_contains_literal "$interactive_vibe_transcript" "Command directory: $interactive_vibe_custom_bin"
+assert_contains_literal "$interactive_vibe_transcript" "Runtime root: $interactive_vibe_custom_runtime"
+assert_contains "$interactive_vibe_transcript" 'Manual follow-up'
+assert_contains_literal "$interactive_vibe_transcript" 'Mistral Vibe MCP registration requires manual steps after install.'
 assert_contains "$interactive_vibe_transcript" 'cancelled before: Write Locations'
 assert_not_exists "$interactive_vibe_custom_bin"
 assert_not_exists "$interactive_vibe_custom_runtime"
-assert_not_exists "$interactive_vibe_custom_home"
 remove_tmp_file "$interactive_vibe_transcript"
 
 interactive_agy_home="$tmp_root/interactive-agy-home"
@@ -1064,6 +1064,8 @@ printf '[%s] installer admission and interactive plans finished in %ss\n' \
 run_step "install default runtime" run_install_from_source
 expected_source_commit="$(git -C "$source_checkout" rev-parse HEAD 2>/dev/null || true)"
 install_layout_json="$(cd "$source_checkout" && ./.lake/build/bin/beam-install-runtime layout)"
+run_step "installer client adapter regressions" python3 tests/test-install-client-adapters.py \
+  "$source_checkout/.lake/build/bin/beam-install-runtime"
 
 installed_lean_beam="$HOME/.local/bin/lean-beam"
 installed_helper="$HOME/.local/bin/lean-beam-search"
@@ -1404,16 +1406,10 @@ server = config["mcp_servers"]["lean-beam"]
 if server.get("supports_parallel_tool_calls") is not True:
     raise SystemExit(f"Codex lean-beam server does not enable parallel tool calls: {server}")
 PY
-assert_contains_literal "$mcp_stub_log" "claude|mcp|remove|--scope|user|lean-beam"
+assert_not_contains "$mcp_stub_log" "claude|mcp|remove"
 assert_contains_literal "$mcp_stub_log" "claude|mcp|add|--scope|user|lean-beam|--|$installed_mcp"
 assert_not_exists "$OPENCODE_CONFIG_DIR/opencode.json"
-assert_file "$VIBE_HOME/config.toml"
-assert_contains_literal "$VIBE_HOME/config.toml" '[[mcp_servers]]'
-assert_contains_literal "$VIBE_HOME/config.toml" 'name = "lean-beam"'
-assert_contains_literal "$VIBE_HOME/config.toml" 'transport = "stdio"'
-assert_contains_literal "$VIBE_HOME/config.toml" "command = [\"$installed_mcp\"]"
-assert_contains_literal "$VIBE_HOME/config.toml" 'args = []'
-assert_contains_literal "$VIBE_HOME/config.toml" 'tool_timeout_sec = 600'
+assert_not_exists "$VIBE_HOME/config.toml"
 assert_agy_mcp_entry() {
   local config_path="$1"
   local expected_command="$2"
@@ -1486,8 +1482,7 @@ if [ ! -d "$custom_claude_config_home" ]; then
   echo "expected installer to create custom Claude MCP config home" >&2
   exit 1
 fi
-assert_contains_literal "$custom_mcp_stub_log" \
-  "claude|mcp|remove|--scope|user|lean-beam|HOME=$custom_claude_config_home"
+assert_not_contains "$custom_mcp_stub_log" "claude|mcp|remove"
 assert_contains_literal "$custom_mcp_stub_log" \
   "claude|mcp|add|--scope|user|lean-beam|--|$installed_mcp|HOME=$custom_claude_config_home"
 assert_file "$custom_claude_config"
@@ -1500,90 +1495,17 @@ assert original.stat().st_mtime_ns == snapshot.stat().st_mtime_ns, "custom Claud
 assert original.stat().st_mode == snapshot.stat().st_mode, "custom Claude registration changed default permissions"
 PY_CLAUDE
 
-custom_vibe_home="$tmp_root/vibe-sandbox"
-mkdir -p "$custom_vibe_home"
-cat >"$custom_vibe_home/config.toml" <<'EOF'
-model = "devstral-medium-latest"
-
-[[mcp_servers]]
-name = "other-server"
-transport = "stdio"
-command = "other-mcp"
-args = ["--flag"]
-tool_timeout_sec = 600
-EOF
-run_step "register Mistral Vibe MCP with custom home" \
-  bash "$source_checkout/scripts/install-beam.sh" --dont-ask --toolchain "$toolchain" \
-    --vibe-mcp --vibe-home "$custom_vibe_home"
-sed -i.bak \
-  -e 's/^\[\[mcp_servers\]\]$/[[mcp_servers]] # existing table/' \
-  -e 's/^name = "lean-beam"$/name = "lean-beam" # existing server/' \
-  "$custom_vibe_home/config.toml"
-remove_tmp_file "$custom_vibe_home/config.toml.bak"
-run_step "re-register Mistral Vibe MCP without duplicating the entry" \
-  bash "$source_checkout/scripts/install-beam.sh" --dont-ask --toolchain "$toolchain" \
-    --vibe-mcp --vibe-home "$custom_vibe_home"
-assert_contains_literal "$custom_vibe_home/config.toml" 'model = "devstral-medium-latest"'
-assert_contains_literal "$custom_vibe_home/config.toml" 'name = "other-server"'
-assert_contains_literal "$custom_vibe_home/config.toml" 'name = "lean-beam"'
-assert_contains_literal "$custom_vibe_home/config.toml" "command = [\"$installed_mcp\"]"
-if [ "$(grep -c 'name = "lean-beam"' "$custom_vibe_home/config.toml")" -ne 1 ]; then
-  echo "expected exactly one lean-beam entry in the Mistral Vibe config" >&2
-  cat "$custom_vibe_home/config.toml" >&2
-  exit 1
-fi
-
-default_vibe_home="$tmp_root/vibe-default-config"
-mkdir -p "$default_vibe_home"
-cat >"$default_vibe_home/config.toml" <<'EOF'
-api_timeout = 720.0
-tool_paths = []
-mcp_servers = []
-enabled_tools = []
-
-[tools.write_file]
-permission = "ask"
-EOF
-run_step "register Mistral Vibe MCP over default empty mcp_servers assignment" \
-  bash "$source_checkout/scripts/install-beam.sh" --dont-ask --toolchain "$toolchain" \
-    --vibe-mcp --vibe-home "$default_vibe_home"
-if grep -Fq 'mcp_servers = []' "$default_vibe_home/config.toml"; then
-  echo "expected installer to drop the default empty mcp_servers assignment" >&2
-  cat "$default_vibe_home/config.toml" >&2
-  exit 1
-fi
-assert_contains_literal "$default_vibe_home/config.toml" 'api_timeout = 720.0'
-assert_contains_literal "$default_vibe_home/config.toml" '[tools.write_file]'
-assert_contains_literal "$default_vibe_home/config.toml" 'name = "lean-beam"'
-python3 - "$default_vibe_home/config.toml" <<'PY'
-import sys
-import tomllib
-
-with open(sys.argv[1], "rb") as f:
-    config = tomllib.load(f)
-servers = config["mcp_servers"]
-assert len(servers) == 1, servers
-assert servers[0]["name"] == "lean-beam", servers
-PY
-
-inline_vibe_home="$tmp_root/vibe-inline-config"
-mkdir -p "$inline_vibe_home"
-cat >"$inline_vibe_home/config.toml" <<'EOF'
-mcp_servers = [{ name = "other-server", transport = "stdio", command = "other-mcp" }]
-EOF
-inline_vibe_err="$(mktemp "$tmp_root/vibe-inline-config-XXXXXX")"
-if (
-  cd "$source_checkout"
-  bash scripts/install-beam.sh --dont-ask --vibe-mcp \
-    --vibe-home "$inline_vibe_home" > /dev/null 2>"$inline_vibe_err"
-); then
-  echo "expected --vibe-mcp to refuse inline mcp_servers entries" >&2
-  remove_tmp_file "$inline_vibe_err"
-  exit 1
-fi
-assert_contains "$inline_vibe_err" "inline mcp_servers entries"
-assert_contains_literal "$inline_vibe_home/config.toml" 'name = "other-server"'
-remove_tmp_file "$inline_vibe_err"
+vibe_mcp_transcript="$tmp_root/vibe-mcp-manual-transcript"
+run_step "show Mistral Vibe MCP setup" \
+  bash "$source_checkout/scripts/install-beam.sh" --dont-ask --toolchain "$toolchain" --vibe-mcp \
+    >"$vibe_mcp_transcript" 2>&1
+assert_contains "$vibe_mcp_transcript" 'Manual Step Required: Mistral Vibe MCP'
+assert_contains_literal "$vibe_mcp_transcript" '[[mcp_servers]]'
+assert_contains_literal "$vibe_mcp_transcript" 'name = "lean-beam"'
+assert_contains_literal "$vibe_mcp_transcript" "command = [\"$installed_mcp\"]"
+assert_contains_literal "$vibe_mcp_transcript" 'args = []'
+assert_not_exists "$VIBE_HOME/config.toml"
+remove_tmp_file "$vibe_mcp_transcript"
 
 relative_agy_home_err="$(mktemp "$tmp_root/agy-relative-home-XXXXXX")"
 if beam_install_run_with_mcp_stubs "$mcp_stub_bin" "$tmp_root/mcp-stubs-relative-agy.log" \
@@ -1629,11 +1551,13 @@ assert_contains_literal "$core_claude_stub_log" \
   "claude|mcp|add|--scope|user|lean-beam|--|$installed_mcp|--toolset|core|HOME=$core_claude_home"
 assert_contains_literal "$core_claude_config" '"args": ["--toolset", "core"]'
 
-core_vibe_home="$tmp_root/vibe-core-sandbox"
-run_step "register Mistral Vibe MCP with --mcp-toolset core" \
+core_vibe_transcript="$tmp_root/vibe-mcp-core-transcript"
+run_step "show Mistral Vibe MCP setup with --mcp-toolset core" \
   bash "$source_checkout/scripts/install-beam.sh" --dont-ask --toolchain "$toolchain" \
-    --vibe-mcp --mcp-toolset core --vibe-home "$core_vibe_home"
-assert_contains_literal "$core_vibe_home/config.toml" 'args = ["--toolset", "core"]'
+    --vibe-mcp --mcp-toolset core >"$core_vibe_transcript" 2>&1
+assert_contains_literal "$core_vibe_transcript" 'args = ["--toolset", "core"]'
+assert_not_exists "$VIBE_HOME/config.toml"
+remove_tmp_file "$core_vibe_transcript"
 
 core_agy_home="$tmp_root/agy-core-sandbox"
 core_agy_stub_log="$tmp_root/mcp-stubs-core-agy.log"
@@ -1720,10 +1644,10 @@ fi
 assert_contains "$relative_opencode_config_dir_err" "OpenCode config dir must be an absolute path"
 remove_tmp_file "$relative_opencode_config_dir_err"
 
-relative_vibe_home_err="$(mktemp "$tmp_root/vibe-mcp-relative-home-XXXXXX")"
+relative_vibe_home_err="$(mktemp "$tmp_root/vibe-skill-relative-home-XXXXXX")"
 if (
   cd "$source_checkout"
-  bash scripts/install-beam.sh --dont-ask --vibe-mcp \
+  bash scripts/install-beam.sh --dont-ask --vibe \
     --vibe-home relative/.vibe > /dev/null 2>"$relative_vibe_home_err"
 ); then
   echo "expected --vibe-home to reject relative paths" >&2

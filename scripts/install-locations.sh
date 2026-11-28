@@ -18,6 +18,9 @@ validate_codex_home() {
 }
 
 validate_claude_mcp_config_path() {
+  if [ "${CLAUDE_CONFIG_DIR+x}" = x ]; then
+    die "CLAUDE_CONFIG_DIR is set; unset it before registering with the installer, or register lean-beam manually in that Claude Code home"
+  fi
   require_absolute_path "$claude_mcp_user_config" "Claude Code MCP config"
   require_absolute_path "$claude_mcp_home" "Claude Code MCP config home"
   require_not_root "$claude_mcp_home" "Claude Code MCP config home"
@@ -25,6 +28,9 @@ validate_claude_mcp_config_path() {
   require_not_root "$claude_mcp_backup_home" "Claude Code backup home"
   if [ "$(basename "$claude_mcp_user_config")" != ".claude.json" ]; then
     die "Claude Code MCP config must be named .claude.json: $claude_mcp_user_config"
+  fi
+  if [ -L "$claude_mcp_user_config" ] || { [ -e "$claude_mcp_user_config" ] && [ ! -f "$claude_mcp_user_config" ]; }; then
+    die "refusing to edit a symlink or non-file Claude Code MCP config at $claude_mcp_user_config"
   fi
 }
 
@@ -124,7 +130,7 @@ validate_requested_location_config() {
   if [ "$install_opencode_skills" -eq 1 ]; then
     validate_opencode_config_dir
   fi
-  if [ "$install_vibe_skills" -eq 1 ] || [ "$register_vibe_mcp" -eq 1 ]; then
+  if [ "$install_vibe_skills" -eq 1 ]; then
     validate_vibe_home
   fi
   if [ "$install_agy_skills" -eq 1 ] || [ "$register_agy_mcp" -eq 1 ]; then
@@ -188,7 +194,7 @@ prompt_install_location_changes() {
     selected_path="$(prompt_optional_path_override "Claude Code user config" "$claude_mcp_user_config")"
     set_claude_mcp_user_config "$selected_path"
   fi
-  if [ "$install_vibe_skills" -eq 1 ] || [ "$register_vibe_mcp" -eq 1 ]; then
+  if [ "$install_vibe_skills" -eq 1 ]; then
     selected_path="$(prompt_optional_path_override "Mistral Vibe home" "$vibe_home")"
     set_vibe_home "$selected_path"
   fi
@@ -233,7 +239,7 @@ print_write_locations() {
   fi
 
   if [ "$register_codex_mcp" -eq 1 ] || [ "$register_claude_mcp" -eq 1 ] \
-    || [ "$register_vibe_mcp" -eq 1 ] || [ "$register_agy_mcp" -eq 1 ]; then
+    || [ "$register_agy_mcp" -eq 1 ]; then
     printf '\n  MCP registration\n' >&2
     if [ "$register_codex_mcp" -eq 1 ]; then
       printf '    - Codex home: %s\n' "$codex_home" >&2
@@ -243,19 +249,20 @@ print_write_locations() {
       printf '    - Claude Code config: %s\n' "$claude_mcp_user_config" >&2
       printf '    - Claude Code backups: %s\n' "$claude_mcp_backup_home" >&2
     fi
-    if [ "$register_vibe_mcp" -eq 1 ]; then
-      printf '    - Mistral Vibe home: %s\n' "$vibe_home" >&2
-      printf '    - Mistral Vibe config: %s\n' "$vibe_mcp_config" >&2
-    fi
     if [ "$register_agy_mcp" -eq 1 ]; then
       printf '    - Antigravity home: %s\n' "$agy_home" >&2
       printf '    - Antigravity config: %s\n' "$agy_physical_config" >&2
     fi
   fi
 
-  if [ "$register_opencode_mcp" -eq 1 ]; then
+  if [ "$register_opencode_mcp" -eq 1 ] || [ "$register_vibe_mcp" -eq 1 ]; then
     printf '\n  Manual follow-up\n' >&2
-    printf '    - OpenCode MCP registration requires manual steps after install.\n' >&2
+    if [ "$register_opencode_mcp" -eq 1 ]; then
+      printf '    - OpenCode MCP registration requires manual steps after install.\n' >&2
+    fi
+    if [ "$register_vibe_mcp" -eq 1 ]; then
+      printf '    - Mistral Vibe MCP registration requires manual steps after install.\n' >&2
+    fi
   fi
 }
 
@@ -310,9 +317,6 @@ approve_current_write_locations() {
   fi
   if [ "$register_claude_mcp" -eq 1 ]; then
     remember_approved_write_home "$claude_mcp_home"
-  fi
-  if [ "$register_vibe_mcp" -eq 1 ]; then
-    remember_approved_write_home "$vibe_home"
   fi
   runtime_writes_approved=1
   bin_writes_approved=1

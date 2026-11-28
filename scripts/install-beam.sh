@@ -89,6 +89,19 @@ skill_owner_marker=".lean-beam-skill"
 install_lock_dir=""
 install_lock_owned=0
 active_staging_root=""
+active_toml_stage=""
+active_toml_tmp=""
+active_claude_backup_dir=""
+active_claude_backup=""
+active_claude_config=""
+active_claude_home=""
+active_claude_restore_ready=0
+active_skill_parent=""
+active_skill_staging_dir=""
+active_skill_staged=""
+active_skill_previous=""
+active_skill_label=""
+active_skill_target=""
 
 set_bin_home() {
   bin_home="$1"
@@ -206,11 +219,11 @@ Optional flags:
   --opencode-config-dir
                 OpenCode config directory for --opencode skills
   --pi-home     Pi Agent home for --pi
-  --vibe-mcp    register lean-beam-mcp in the Mistral Vibe config
-  --vibe-home   Mistral Vibe home for --vibe and --vibe-mcp
+  --vibe-mcp    show the Mistral Vibe TOML entry for adding lean-beam-mcp
+  --vibe-home   Mistral Vibe home for --vibe skills
   --agy-mcp     register lean-beam-mcp with Antigravity
   --agy-home    Antigravity home directory (contains .gemini/config) for --agy and --agy-mcp
-  --all-mcp     register Codex/Claude/Mistral Vibe/Antigravity MCP and show OpenCode MCP setup
+  --all-mcp     register Codex/Claude/Antigravity MCP and show OpenCode/Mistral Vibe MCP setup
   --mcp-toolset <full|core>
                 MCP toolset to register (default: full; core exposes 11 core tools)
   -h, --help    show this help
@@ -223,7 +236,7 @@ Environment:
   PI_CODING_AGENT_DIR  override the Pi Agent home used by --pi
   XDG_CONFIG_HOME      base directory for the default OpenCode config directory
   OPENCODE_CONFIG_DIR  override the OpenCode config directory used by --opencode
-  VIBE_HOME            override the Mistral Vibe home used by --vibe and --vibe-mcp
+  VIBE_HOME            override the Mistral Vibe home used by --vibe
   BEAM_AGY_HOME        override the Antigravity home directory used by --agy and --agy-mcp
   BEAM_CLAUDE_MCP_CONFIG
                         override the Claude Code user .claude.json path used by --claude-mcp
@@ -466,11 +479,17 @@ release_install_lock() {
   fi
 }
 
+install_signal_cleanup_traps() {
+  trap 'cleanup_install 130; exit 130' INT
+  trap 'cleanup_install 143; exit 143' TERM
+}
+
 acquire_install_lock() {
   require_path_within "$install_lock_dir" "$install_root" "install lock"
   if mkdir "$install_lock_dir"; then
     install_lock_owned=1
     trap 'cleanup_install "$?" || exit "$?"' EXIT
+    install_signal_cleanup_traps
     printf '%s\n' "$$" >"$install_lock_dir/pid"
   else
     die "another Beam install appears to be running: $install_lock_dir"
@@ -479,7 +498,39 @@ acquire_install_lock() {
 
 cleanup_install() {
   local status="$1"
-  trap - EXIT
+  trap - EXIT INT TERM
+  if [ -n "$active_toml_stage" ]; then
+    cleanup_toml_stage "$active_toml_stage" "$active_toml_tmp"
+  fi
+  if [ -n "$active_claude_backup_dir" ]; then
+    if [ "$active_claude_restore_ready" -eq 1 ] && [ "$status" -ne 0 ] && [ -f "$active_claude_backup" ] && ! cmp -s "$active_claude_backup" "$active_claude_config"; then
+      if ! mv -f "$active_claude_backup" "$active_claude_home/"; then
+        echo "failed to restore Claude Code MCP config; original config retained at $active_claude_backup" >&2
+        active_claude_backup_dir=""
+        active_claude_backup=""
+        active_claude_config=""
+        active_claude_home=""
+        active_claude_restore_ready=0
+      fi
+    fi
+    if [ -n "$active_claude_backup_dir" ]; then
+      cleanup_claude_backup "$active_claude_backup_dir" "$active_claude_backup"
+    fi
+  fi
+  if [ -n "$active_skill_staging_dir" ]; then
+    if [ "$status" -ne 0 ] && [ -d "$active_skill_previous" ] \
+      && { [ -d "$active_skill_staged" ] || [ ! -d "$active_skill_target" ]; }; then
+      if ! mv -n "$active_skill_previous" "$active_skill_parent/" || [ -d "$active_skill_previous" ]; then
+        rm -rf -- "$active_skill_staged"
+        echo "could not restore $active_skill_label skill at $active_skill_target; previous skill retained at $active_skill_previous" >&2
+        active_skill_staging_dir=""
+      fi
+    fi
+    if [ -n "$active_skill_staging_dir" ]; then
+      rm -rf -- "$active_skill_staging_dir"
+    fi
+    clear_active_skill_state
+  fi
   # Keep the install lock until owned staging cleanup has finished. A cleanup validator may
   # exit, so isolate it without replacing the original operation's status or skipping release.
   if [ -n "$active_staging_root" ]; then
@@ -1197,7 +1248,7 @@ print_install_plan() {
       print_field "OpenCode MCP" "manual: opencode mcp add"
     fi
     if [ "$register_vibe_mcp" -eq 1 ]; then
-      print_field "Mistral Vibe MCP" "lean-beam -> $mcp_plan_target"
+      print_field "Mistral Vibe MCP" "manual TOML snippet shown after install"
     fi
     if [ "$register_agy_mcp" -eq 1 ]; then
       print_field "Antigravity MCP" "lean-beam -> $mcp_plan_target"
@@ -1346,44 +1397,100 @@ ensure_skill_target_replaceable() {
   fi
 }
 
+clear_active_skill_state() {
+  active_skill_staging_dir=""
+  active_skill_parent=""
+  active_skill_staged=""
+  active_skill_previous=""
+  active_skill_label=""
+  active_skill_target=""
+}
+
+# Restore a moved previous skill directory on failure and remove the staging directory.
+# Track active swap state in top-level globals so cleanup_install can also recover on SIGINT/SIGTERM
+# without relying on Bash 3.2 subshell-local EXIT traps.
+abort_skill_install() {
+  local parent="$1"
+  local staging_dir="$2"
+  local staged_skill="$3"
+  local previous_skill="$4"
+  local label="$5"
+  local target_dir="$6"
+  local message="$7"
+  if [ -d "$previous_skill" ]; then
+    if ! mv -n "$previous_skill" "$parent/" || [ -d "$previous_skill" ]; then
+      clear_active_skill_state
+      rm -rf -- "$staged_skill"
+      die "could not restore $label skill at $target_dir; previous skill retained at $previous_skill"
+    fi
+  fi
+  rm -rf -- "$staging_dir"
+  clear_active_skill_state
+  die "$message"
+}
+
 install_one_skill() {
   local source_dir="$1"
   local target_dir="$2"
   local label="$3"
-  local parent=""
-  local staging_dir=""
+  local parent="" staging_dir="" staged_skill="" previous_skill=""
   require_path_within "$source_dir" "$repo_root" "$label skill source"
   require_absolute_path "$target_dir" "$label skill target"
   parent="$(dirname "$target_dir")"
-  ensure_dir_for_install "$parent" "$label skill parent"
+  ensure_dir_for_install "$parent" "$label skill parent" || return
   ensure_skill_target_replaceable "$target_dir" "$label"
-  confirm_path_edit "install $label skill" "$target_dir"
-  staging_dir="$(mktemp -d "$parent/.${label}.staging-XXXXXX")"
+  confirm_path_edit "install $label skill" "$target_dir" || return
+  staging_dir="$(mktemp -d "$parent/.${label}.staging-XXXXXX")" || return
   require_path_within "$staging_dir" "$parent" "$label skill staging directory"
-  cp -Rp "$source_dir/." "$staging_dir/"
-  {
-    printf 'schema=1\n'
-    printf 'owner=lean-beam\n'
-    printf 'skill=%s\n' "$label"
-  } >"$staging_dir/$skill_owner_marker"
-  if [ -e "$target_dir" ]; then
-    rm -rf -- "$target_dir"
-  fi
-  mv "$staging_dir" "$target_dir"
-}
+  staged_skill="$staging_dir/${target_dir##*/}"
+  previous_skill="$staging_dir/previous/${target_dir##*/}"
+  active_skill_parent="$parent"
+  active_skill_staged="$staged_skill"
+  active_skill_previous="$previous_skill"
+  active_skill_label="$label"
+  active_skill_target="$target_dir"
+  active_skill_staging_dir="$staging_dir"
+  install_signal_cleanup_traps
 
-install_skills() {
-  local skills_home="$1"
-  require_absolute_path "$skills_home" "skills home"
-  ensure_dir_for_install "$skills_home" "skills home"
-  install_one_skill "$repo_root/skills/lean-beam" "$skills_home/lean-beam" "lean-beam"
+  # Keep the previous directory until the staged directory has been published.
+  # Pass the parent to mv so a concurrent directory at the target cannot cause nesting.
+  if ! mkdir "$staged_skill" "$staging_dir/previous"; then
+    abort_skill_install "$parent" "$staging_dir" "$staged_skill" "$previous_skill" "$label" "$target_dir" \
+      "could not prepare staging directory for $label skill at $target_dir"
+  fi
+  if ! cp -Rp "$source_dir/." "$staged_skill/" || [ ! -f "$staged_skill/SKILL.md" ]; then
+    abort_skill_install "$parent" "$staging_dir" "$staged_skill" "$previous_skill" "$label" "$target_dir" \
+      "could not stage $label skill for $target_dir"
+  fi
+  if ! printf 'schema=1\nowner=lean-beam\nskill=%s\n' "$label" >"$staged_skill/$skill_owner_marker"; then
+    abort_skill_install "$parent" "$staging_dir" "$staged_skill" "$previous_skill" "$label" "$target_dir" \
+      "could not mark staged $label skill for $target_dir"
+  fi
+  if ! (ensure_skill_target_replaceable "$target_dir" "$label"); then
+    rm -rf -- "$staging_dir"
+    clear_active_skill_state
+    return 1
+  fi
+  if [ -e "$target_dir" ]; then
+    if ! mv "$target_dir" "$staging_dir/previous/"; then
+      abort_skill_install "$parent" "$staging_dir" "$staged_skill" "$previous_skill" "$label" "$target_dir" \
+        "could not move previous $label skill aside at $target_dir"
+    fi
+  fi
+  if ! mv -n "$staged_skill" "$parent/" || [ -d "$staged_skill" ]; then
+    abort_skill_install "$parent" "$staging_dir" "$staged_skill" "$previous_skill" "$label" "$target_dir" \
+      "could not publish $label skill at $target_dir"
+  fi
+  active_skill_previous=""
+  rm -rf -- "$staging_dir"
+  clear_active_skill_state
 }
 
 install_skill_target() {
   local label="$1"
   local skills_home="$2"
-  install_skills "$skills_home"
-  printf '%s: lean-beam: %s\n' "$label" "$skills_home"
+  install_one_skill "$repo_root/skills/lean-beam" "$skills_home/lean-beam" "lean-beam" || return
+  installed_skill_targets+=("$label: lean-beam: $skills_home")
 }
 
 verify_skill_home_targets() {
@@ -1465,30 +1572,23 @@ publish_runtime() {
 }
 
 install_requested_skills() {
-  local target=""
   if [ "$install_codex_skills" -eq 1 ]; then
-    target="$(install_skill_target "Codex" "$codex_skills_home")"
-    installed_skill_targets+=("$target")
+    install_skill_target "Codex" "$codex_skills_home" || return
   fi
   if [ "$install_claude_skills" -eq 1 ]; then
-    target="$(install_skill_target "Claude Code" "$claude_skills_home")"
-    installed_skill_targets+=("$target")
+    install_skill_target "Claude Code" "$claude_skills_home" || return
   fi
   if [ "$install_pi_skills" -eq 1 ]; then
-    target="$(install_skill_target "Pi Agent" "$pi_skills_home")"
-    installed_skill_targets+=("$target")
+    install_skill_target "Pi Agent" "$pi_skills_home" || return
   fi
   if [ "$install_opencode_skills" -eq 1 ]; then
-    target="$(install_skill_target "OpenCode" "$opencode_skills_home")"
-    installed_skill_targets+=("$target")
+    install_skill_target "OpenCode" "$opencode_skills_home" || return
   fi
   if [ "$install_vibe_skills" -eq 1 ]; then
-    target="$(install_skill_target "Mistral Vibe" "$vibe_skills_home")"
-    installed_skill_targets+=("$target")
+    install_skill_target "Mistral Vibe" "$vibe_skills_home" || return
   fi
   if [ "$install_agy_skills" -eq 1 ]; then
-    target="$(install_skill_target "Antigravity" "$agy_skills_home")"
-    installed_skill_targets+=("$target")
+    install_skill_target "Antigravity" "$agy_skills_home" || return
   fi
 }
 
@@ -1638,7 +1738,7 @@ print_agent_setup_summary() {
   local codex_mcp_registered=0
   local claude_mcp_registered=0
   local opencode_mcp_manual=0
-  local vibe_mcp_registered=0
+  local vibe_mcp_manual=0
   local agy_mcp_registered=0
 
   if target_list_contains_prefix "Codex" ${installed_skill_targets[@]+"${installed_skill_targets[@]}"}; then
@@ -1668,8 +1768,8 @@ print_agent_setup_summary() {
   if target_list_contains_prefix "OpenCode" ${manual_mcp_targets[@]+"${manual_mcp_targets[@]}"}; then
     opencode_mcp_manual=1
   fi
-  if target_list_contains_prefix "Mistral Vibe" ${registered_mcp_targets[@]+"${registered_mcp_targets[@]}"}; then
-    vibe_mcp_registered=1
+  if target_list_contains_prefix "Mistral Vibe" ${manual_mcp_targets[@]+"${manual_mcp_targets[@]}"}; then
+    vibe_mcp_manual=1
   fi
   if [ "$agy_plan_token" = noop ]; then
     agy_mcp_registered=2
@@ -1687,7 +1787,11 @@ print_agent_setup_summary() {
   else
     print_field "OpenCode" "skills: $(skill_state_for_summary "$opencode_skill_installed"); MCP: not registered this run"
   fi
-  print_field "Mistral Vibe" "skills: $(skill_state_for_summary "$vibe_skill_installed"); MCP: $(mcp_state_for_summary "$vibe_mcp_registered")"
+  if [ "$vibe_mcp_manual" -eq 1 ]; then
+    print_field "Mistral Vibe" "skills: $(skill_state_for_summary "$vibe_skill_installed"); MCP: manual config snippet shown this run"
+  else
+    print_field "Mistral Vibe" "skills: $(skill_state_for_summary "$vibe_skill_installed"); MCP: not registered this run"
+  fi
   print_field "Antigravity" "skills: $(skill_state_for_summary "$agy_skill_installed"); MCP: $(mcp_state_for_summary "$agy_mcp_registered")"
   print_field "MCP restart" "restart active MCP client sessions to use this runtime"
   print_field "setup hints" "optional; existing client setup may already be complete"
@@ -1696,20 +1800,25 @@ print_agent_setup_summary() {
   print_claude_followup_hint "$claude_skill_installed" "$claude_mcp_registered"
   print_pi_followup_hint "$pi_skill_installed"
   print_opencode_followup_hint "$opencode_skill_installed" "$opencode_mcp_manual"
-  print_vibe_followup_hint "$vibe_skill_installed" "$vibe_mcp_registered"
+  print_vibe_followup_hint "$vibe_skill_installed" "$vibe_mcp_manual"
   print_agy_followup_hint "$agy_skill_installed" "$agy_mcp_registered"
   if [ "$codex_skill_installed" -eq 0 ] && [ "$codex_mcp_registered" -eq 0 ] \
     && [ "$claude_skill_installed" -eq 0 ] && [ "$claude_mcp_registered" -eq 0 ] \
     && [ "$pi_skill_installed" -eq 0 ] \
     && [ "$opencode_skill_installed" -eq 0 ] && [ "$opencode_mcp_manual" -eq 0 ] \
-    && [ "$vibe_skill_installed" -eq 0 ] && [ "$vibe_mcp_registered" -eq 0 ] \
+    && [ "$vibe_skill_installed" -eq 0 ] && [ "$vibe_mcp_manual" -eq 0 ] \
     && [ "$agy_skill_installed" -eq 0 ] && [ "$agy_mcp_registered" -eq 0 ]; then
     print_field "all agents" "$installer_cmd --all-skills --all-mcp"
   fi
   print_install_references
 }
 
+toml_basic_string_escape() {
+  printf '%s\n' "$1" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g'
+}
+
 print_manual_mcp_steps() {
+  local escaped_vibe_cmd=""
   if target_list_contains_prefix "OpenCode" ${manual_mcp_targets[@]+"${manual_mcp_targets[@]}"}; then
     print_section "$style_yellow" "Manual Step Required: OpenCode MCP"
     print_field "run" "opencode mcp add"
@@ -1720,6 +1829,22 @@ print_manual_mcp_steps() {
     else
       print_field "command" "$bin_home/lean-beam-mcp"
     fi
+  fi
+  if target_list_contains_prefix "Mistral Vibe" ${manual_mcp_targets[@]+"${manual_mcp_targets[@]}"}; then
+    escaped_vibe_cmd="$(toml_basic_string_escape "$bin_home/lean-beam-mcp")"
+    print_section "$style_yellow" "Manual Step Required: Mistral Vibe MCP"
+    print_field "config" "$vibe_mcp_config"
+    print_field "note" "remove any empty mcp_servers = [] line before appending this table"
+    printf '\n  [[mcp_servers]]\n' >&2
+    printf '  name = "lean-beam"\n' >&2
+    printf '  transport = "stdio"\n' >&2
+    printf '  command = ["%s"]\n' "$escaped_vibe_cmd" >&2
+    if [ "$mcp_toolset" = "core" ]; then
+      printf '  args = ["--toolset", "core"]\n' >&2
+    else
+      printf '  args = []\n' >&2
+    fi
+    printf '  tool_timeout_sec = 600\n' >&2
   fi
 }
 
