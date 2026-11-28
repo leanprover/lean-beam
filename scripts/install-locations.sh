@@ -206,73 +206,14 @@ prompt_install_location_changes() {
   validate_requested_location_config
 }
 
-print_write_locations() {
-  print_section "$style_yellow" "Write Locations"
-  printf 'Lean Beam will create or update the following locations:\n' >&2
-  printf '\n  Core install\n' >&2
-  printf '    - Command directory: %s\n' "$bin_home" >&2
-  printf '    - Runtime root: %s\n' "$install_root" >&2
-  printf '    - Source build output: %s\n' "$repo_root/.lake" >&2
-
-  if [ "$install_codex_skills" -eq 1 ] || [ "$install_claude_skills" -eq 1 ] \
-    || [ "$install_pi_skills" -eq 1 ] || [ "$install_opencode_skills" -eq 1 ] \
-    || [ "$install_vibe_skills" -eq 1 ] || [ "$install_agy_skills" -eq 1 ]; then
-    printf '\n  Agent skills\n' >&2
-    if [ "$install_codex_skills" -eq 1 ]; then
-      printf '    - Codex skills: %s (%s)\n' "$codex_skills_home" "$(skill_install_names)" >&2
-    fi
-    if [ "$install_claude_skills" -eq 1 ]; then
-      printf '    - Claude Code skills: %s (%s)\n' "$claude_skills_home" "$(skill_install_names)" >&2
-    fi
-    if [ "$install_pi_skills" -eq 1 ]; then
-      printf '    - Pi Agent skills: %s (%s)\n' "$pi_skills_home" "$(skill_install_names)" >&2
-    fi
-    if [ "$install_opencode_skills" -eq 1 ]; then
-      printf '    - OpenCode skills: %s (%s)\n' "$opencode_skills_home" "$(skill_install_names)" >&2
-    fi
-    if [ "$install_vibe_skills" -eq 1 ]; then
-      printf '    - Mistral Vibe skills: %s (%s)\n' "$vibe_skills_home" "$(skill_install_names)" >&2
-    fi
-    if [ "$install_agy_skills" -eq 1 ]; then
-      printf '    - Antigravity skills: %s (%s)\n' "$agy_skills_home" "$(skill_install_names)" >&2
-    fi
-  fi
-
-  if [ "$register_codex_mcp" -eq 1 ] || [ "$register_claude_mcp" -eq 1 ] \
-    || [ "$register_agy_mcp" -eq 1 ]; then
-    printf '\n  MCP registration\n' >&2
-    if [ "$register_codex_mcp" -eq 1 ]; then
-      printf '    - Codex home: %s\n' "$codex_home" >&2
-      printf '    - Codex config: %s\n' "$codex_mcp_config" >&2
-    fi
-    if [ "$register_claude_mcp" -eq 1 ]; then
-      printf '    - Claude Code config: %s\n' "$claude_mcp_user_config" >&2
-      printf '    - Claude Code backups: %s\n' "$claude_mcp_backup_home" >&2
-    fi
-    if [ "$register_agy_mcp" -eq 1 ]; then
-      printf '    - Antigravity home: %s\n' "$agy_home" >&2
-      printf '    - Antigravity config: %s\n' "$agy_physical_config" >&2
-    fi
-  fi
-
-  if [ "$register_opencode_mcp" -eq 1 ] || [ "$register_vibe_mcp" -eq 1 ]; then
-    printf '\n  Manual follow-up\n' >&2
-    if [ "$register_opencode_mcp" -eq 1 ]; then
-      printf '    - OpenCode MCP registration requires manual steps after install.\n' >&2
-    fi
-    if [ "$register_vibe_mcp" -eq 1 ]; then
-      printf '    - Mistral Vibe MCP registration requires manual steps after install.\n' >&2
-    fi
-  fi
-}
-
 write_approval_action=""
 
 prompt_write_approval() {
   local reply=""
   local choice=""
   write_approval_action=""
-  printf '\nAllow lean-beam to write to these locations? [y/N/change] ' >&2
+  printf '\nEnter "change" to edit install locations.\n' >&2
+  printf 'Allow lean-beam to write to these locations? [y/N] ' >&2
   IFS= read -r reply || reply=""
   choice="$(normalize_choice "$reply")"
   case "$choice" in
@@ -332,21 +273,17 @@ remember_approved_write_home() {
 }
 
 approve_requested_writes() {
-  if [ "$dont_ask" -eq 1 ]; then
-    verify_requested_install_targets
-    return 0
-  fi
-  if [ "$runtime_writes_approved" -eq 1 ] && [ "$bin_writes_approved" -eq 1 ]; then
-    return 0
-  fi
-  if [ ! -t 0 ]; then
-    die "refusing to install without confirmation; rerun with --dont-ask to approve Beam-owned installer edits"
-  fi
-
   local planned_root=""
   while true; do
     validate_requested_location_config
-    print_write_locations
+    print_install_plan
+    if [ "$dont_ask" -eq 1 ]; then
+      verify_requested_install_targets
+      return 0
+    fi
+    if [ ! -t 0 ]; then
+      die "refusing to install without confirmation; rerun with --dont-ask to approve Beam-owned installer edits"
+    fi
     prompt_write_approval
     case "$write_approval_action" in
       approve)
@@ -360,11 +297,11 @@ approve_requested_writes() {
         prompt_install_location_changes
         if [ "$planned_root" != "$install_root" ] && [ -n "$prepared_repo_toolchain" ]; then
           prepare_active_installation
-          show_toolchain_plan
+          prepare_toolchain_plan
         fi
         ;;
       reject)
-        die "cancelled before: Write Locations"
+        die "cancelled before installation"
         ;;
     esac
   done

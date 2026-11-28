@@ -4,50 +4,9 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 # Author: Emilio J. Gallego Arias
 
-# MCP client selection and registration helpers for scripts/install-beam.sh.
+# MCP client registration helpers for scripts/install-beam.sh.
 # This file is sourced by the installer and intentionally uses its state.
 # shellcheck disable=SC2034,SC2154
-
-prompt_mcp_registration_selection() {
-  local selection=""
-  local target=""
-  selection="$(prompt_agent_target_multi_choice \
-    "MCP Registration" \
-    "Register lean-beam-mcp with:" \
-    "MCP clients" \
-    "MCP registration" \
-    "codex|Codex|c" \
-    "claude|Claude Code|claude-code" \
-    "opencode|OpenCode|o open-code" \
-    "vibe|Mistral Vibe|v mistral mistral-vibe" \
-    "agy|Antigravity|antigravity")"
-  register_codex_mcp=0
-  register_claude_mcp=0
-  register_opencode_mcp=0
-  register_vibe_mcp=0
-  register_agy_mcp=0
-  for target in $selection; do
-    case "$target" in
-      none)
-        ;;
-      codex)
-        register_codex_mcp=1
-        ;;
-      claude)
-        register_claude_mcp=1
-        ;;
-      opencode)
-        register_opencode_mcp=1
-        ;;
-      vibe)
-        register_vibe_mcp=1
-        ;;
-      agy)
-        register_agy_mcp=1
-        ;;
-    esac
-  done
-}
 
 verify_requested_mcp_clients() {
   if [ "$register_codex_mcp" -eq 1 ]; then

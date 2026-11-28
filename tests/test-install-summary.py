@@ -12,6 +12,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parent.parent
+AGENTS = ("Codex", "Claude Code", "Pi Agent", "OpenCode", "Mistral Vibe", "Antigravity")
 
 
 class InstallSummaryTest(unittest.TestCase):
@@ -24,95 +25,89 @@ class InstallSummaryTest(unittest.TestCase):
         self.config = self.codex / "config.toml"
         self.config.write_text('[mcp_servers.lean-beam]\ncommand = "/existing/lean-beam-mcp"\n')
 
+    def snapshot(self):
+        return {p.relative_to(self.home): (p.read_bytes(), p.stat().st_mtime_ns)
+                for p in self.home.rglob("*") if p.is_file()}
+
     def summary(self, actions="", selected_home=None):
-        before = {p.relative_to(self.home): (p.read_bytes(), p.stat().st_mtime_ns)
-                  for p in self.home.rglob("*") if p.is_file()}
+        before = self.snapshot()
         result = subprocess.run([
             "bash", "-eu", "-c", """
 . scripts/install-beam.sh
 set_codex_home "$1"
-bin_home="$HOME/bin"
-""" + actions + "\nprint_agent_setup_summary\n", "installer-summary", str(selected_home or self.codex)],
+set_bin_home "$HOME/bin"
+set_vibe_home "$HOME/.vibe"
+""" + actions + "\nprint_install_summary\n", "installer-summary", str(selected_home or self.codex)],
             cwd=ROOT, env=dict(os.environ, HOME=str(self.home), CODEX_HOME=str(self.codex)),
             capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result)
-        after = {p.relative_to(self.home): (p.read_bytes(), p.stat().st_mtime_ns)
-                 for p in self.home.rglob("*") if p.is_file()}
-        self.assertEqual(before, after, "summary must not rewrite or create client configuration")
-        self.assertIn("Agent Setup This Run", result.stderr)
-        self.assertIn("changes and registration checks performed this run", result.stderr)
-        self.assertIn("optional; existing client setup may already be complete", result.stderr)
+        self.assertEqual(before, self.snapshot(), "summary must not rewrite or create client configuration")
+        self.assertIn("lean-beam doctor clients", result.stderr)
+        self.assertIn("./scripts/install-beam.sh --help", result.stderr)
         return result.stderr
 
-    def test_preexisting_registration_is_not_reported_absent(self):
-        output = self.summary()
-        self.assertIn("MCP: not registered this run", output)
-        self.assertNotIn("MCP: not registered\n", output)
-        self.assertIn("--codex --codex-mcp", output)
+    def assert_agent_rows(self, output, expected):
+        if expected:
+            self.assertIn("Agent Setup This Run", output)
+        else:
+            self.assertNotIn("Agent Setup This Run", output)
+        rows = {}
+        for agent in AGENTS:
+            rows_for_agent = re.findall(rf"(?m)^  {re.escape(agent)} +(.+)$", output)
+            self.assertLessEqual(len(rows_for_agent), 1, output)
+            if rows_for_agent:
+                rows[agent] = rows_for_agent[0]
+        self.assertEqual(rows, expected)
+        self.assertNotIn("not registered", output)
+        self.assertNotIn("not installed", output)
+        self.assertNotIn("--all-skills", output)
 
-    def test_unrequested_registration_without_existing_config(self):
+    def test_unrequested_registration_is_omitted_with_or_without_existing_config(self):
+        self.assert_agent_rows(self.summary(), {})
         self.config.unlink()
-        output = self.summary()
-        self.assertIn("MCP: not registered this run", output)
+        self.assert_agent_rows(self.summary(), {})
 
-    def test_skipped_registration_does_not_claim_success(self):
-        output = self.summary("prompt_mcp_registration_selection <<< 'none'\nregister_requested_mcp_servers")
-        self.assertNotIn("MCP: registered this run", output)
-        self.assertIn("MCP: not registered this run", output)
+    def test_skipped_agent_setup_does_not_claim_success(self):
+        output = self.summary("prompt_agent_selection <<< ''\nregister_requested_mcp_servers")
+        self.assert_agent_rows(output, {})
+        self.assertNotIn("Manual Step Required", output)
 
-    def test_current_run_actions_and_manual_instructions_are_distinct(self):
-        output = self.summary('''
-installed_skill_targets=("Codex: fixture" "Claude Code: fixture" "Pi Agent: fixture"
-                         "OpenCode: fixture" "Mistral Vibe: fixture" "Antigravity: fixture")
-registered_mcp_targets=("Codex: lean-beam" "Claude Code: lean-beam" "Antigravity: lean-beam")
+    def test_mixed_actions_and_manual_instructions(self):
+        output = self.summary("""
+installed_skill_targets=("Codex: fixture" "Pi Agent: fixture" "OpenCode: fixture")
+registered_mcp_targets=("Codex: lean-beam" "Claude Code: lean-beam")
 manual_mcp_targets=("OpenCode: lean-beam" "Mistral Vibe: lean-beam")
-''')
-        self.assertEqual(output.count("MCP: registered this run"), 3)
-        self.assertEqual(output.count("skills: lean-beam installed this run"), 6)
-        self.assertIn("MCP: opencode mcp add shown this run", output)
-        self.assertIn("MCP: manual config snippet shown this run", output)
-        self.assertIn("MCP: unsupported", output)
-        self.assertNotIn("--codex-mcp", output)
-        self.assertNotIn("--vibe-mcp", output)
-        self.assertNotIn("--agy-mcp", output)
+""")
+        self.assert_agent_rows(output, {
+            "Codex": "Lean skill installed, MCP: registered this run",
+            "Claude Code": "MCP: registered this run",
+            "Pi Agent": "Lean skill installed",
+            "OpenCode": "Lean skill installed, MCP: manual setup below",
+            "Mistral Vibe": "MCP: manual setup below",
+        })
+        self.assertIn("Manual Step Required: OpenCode MCP", output)
+        self.assertIn("opencode mcp add", output)
+        self.assertIn("Manual Step Required: Mistral Vibe MCP", output)
+        self.assertIn('[[mcp_servers]]', output)
 
-    def test_agy_noop_reports_already_registered(self):
-        output = self.summary("agy_plan_token=noop")
-        self.assertRegex(output, r"(?m)^ +Antigravity +skills: not installed this run; MCP: already registered$")
-        self.assertIn("./scripts/install-beam.sh --agy", output)
-        self.assertNotIn("--agy-mcp", output)
+    def test_agy_noop_reports_already_registered_when_requested(self):
+        self.assert_agent_rows(self.summary("parse_args --agy-mcp\nagy_plan_token=noop"), {
+            "Antigravity": "MCP: already registered",
+        })
 
-    def test_mixed_client_actions_keep_rows_and_hints_independent(self):
-        output = self.summary('''
-installed_skill_targets=("Codex: fixture" "Pi Agent: fixture")
-registered_mcp_targets=("Claude Code: lean-beam")
-manual_mcp_targets=("OpenCode: lean-beam")
-''')
-        expected = {
-            "Codex": "skills: lean-beam installed this run; MCP: not registered this run",
-            "Claude Code": "skills: not installed this run; MCP: registered this run",
-            "Pi Agent": "skills: lean-beam installed this run; MCP: unsupported",
-            "OpenCode": "skills: not installed this run; MCP: opencode mcp add shown this run",
-            "Mistral Vibe": "skills: not installed this run; MCP: not registered this run",
-            "Antigravity": "skills: not installed this run; MCP: not registered this run",
-            "Codex MCP": "./scripts/install-beam.sh --codex-mcp",
-            "Claude Lean skill": "./scripts/install-beam.sh --claude",
-            "OpenCode Lean skill": "./scripts/install-beam.sh --opencode",
-            "Mistral Vibe setup": "./scripts/install-beam.sh --vibe --vibe-mcp",
-            "Antigravity setup": "./scripts/install-beam.sh --agy --agy-mcp",
-        }
-        for label, value in expected.items():
-            with self.subTest(label=label):
-                self.assertRegex(output, rf"(?m)^ +{re.escape(label)} +{re.escape(value)}$")
-        for absent_hint in ["Codex setup", "Claude Code MCP", "Pi Agent Lean skill", "OpenCode MCP", "all agents"]:
-            with self.subTest(absent_hint=absent_hint):
-                self.assertNotRegex(output, rf"(?m)^ +{re.escape(absent_hint)} +")
+    def test_agy_new_registration_and_lean_skill(self):
+        output = self.summary("""
+installed_skill_targets=("Antigravity: fixture")
+registered_mcp_targets=("Antigravity: lean-beam")
+""")
+        self.assert_agent_rows(output, {
+            "Antigravity": "Lean skill installed, MCP: registered this run",
+        })
 
     def test_alternate_codex_home_does_not_infer_setup_from_default_home(self):
         alternate = self.home / "unrelated codex home"
-        output = self.summary(selected_home=alternate)
-        self.assertIn("retain any client-home overrides when rerunning a hint", output)
-        self.assertIn("MCP: not registered this run", output)
+        output = self.summary("installed_skill_targets=('Codex: fixture')", selected_home=alternate)
+        self.assert_agent_rows(output, {"Codex": "Lean skill installed"})
         self.assertFalse(alternate.exists())
 
 

@@ -131,107 +131,81 @@ normalize_choice() {
   printf '%s' "$1" | tr '[:upper:]' '[:lower:]'
 }
 
-prompt_agent_target_multi_choice() {
-  local title="$1"
-  local intro="$2"
-  local prompt="$3"
-  local error_context="$4"
-  shift 4
-  local entries=("$@")
-  local reply=""
-  local normalized_reply=""
-  local token=""
-  local entry=""
-  local key=""
-  local label=""
-  local aliases=""
-  local alias=""
-  local ordinal=2
-  local all_ordinal=$(( ${#entries[@]} + 2 ))
+parse_agent_target_choices() {
+  local reply="$1"
+  shift
+  local tokens=()
   local selected=()
-  local select_all=0
-  local matched=0
+  local token="" entry="" key="" label="" aliases=""
+  local ordinal=0
+  local all_ordinal=$(( $# + 2 ))
+  local select_all=0 select_none=0 matched=0
 
-  print_section "$style_blue" "$title"
-  printf '%s\n' "$intro" >&2
-  printf '  1) none (default)\n' >&2
-  for entry in ${entries[@]+"${entries[@]}"}; do
-    IFS='|' read -r key label aliases <<< "$entry"
-    printf '  %d) %s\n' "$ordinal" "$label" >&2
-    ordinal=$((ordinal + 1))
-  done
-  printf '  %d) all\n' "$all_ordinal" >&2
-  printf '%s [Enter: none; comma-separated selections allowed]: ' "$prompt" >&2
-  IFS= read -r reply || reply=""
-  normalized_reply="$(normalize_choice "$reply")"
-  normalized_reply="${normalized_reply//,/ }"
-
-  if [ -z "$normalized_reply" ]; then
-    printf 'none\n'
-    return 0
-  fi
-
-  for token in $normalized_reply; do
+  reply="$(normalize_choice "$reply")"
+  IFS=$' \t' read -r -a tokens <<< "${reply//,/ }"
+  for token in ${tokens[@]+"${tokens[@]}"}; do
     case "$token" in
-      ""|1|n|no|none)
-        if [ "${#selected[@]}" -gt 0 ] || [ "$select_all" -eq 1 ]; then
-          die "cannot combine none with other $error_context selections"
-        fi
-        printf 'none\n'
-        return 0
+      1|n|no|none)
+        select_none=1
+        continue
         ;;
-      all|a)
+      "$all_ordinal"|all|a)
         select_all=1
         continue
         ;;
     esac
-
-    if [ "$token" = "$all_ordinal" ]; then
-      select_all=1
-      continue
-    fi
-
     matched=0
     ordinal=2
-    for entry in ${entries[@]+"${entries[@]}"}; do
+    for entry in "$@"; do
       IFS='|' read -r key label aliases <<< "$entry"
-      if [ "$token" = "$ordinal" ] || [ "$token" = "$key" ]; then
+      if [[ "$token" = "$ordinal" || "$token" = "$key" || " $aliases " = *" $token "* ]]; then
         if ! array_contains "$key" ${selected[@]+"${selected[@]}"}; then
           selected+=("$key")
         fi
         matched=1
         break
       fi
-      for alias in $aliases; do
-        if [ "$token" = "$alias" ]; then
-          if ! array_contains "$key" ${selected[@]+"${selected[@]}"}; then
-            selected+=("$key")
-          fi
-          matched=1
-          break
-        fi
-      done
-      if [ "$matched" -eq 1 ]; then
-        break
-      fi
       ordinal=$((ordinal + 1))
     done
     if [ "$matched" -eq 0 ]; then
-      die "unknown $error_context selection: $token"
+      printf 'unknown agent selection: %s\n' "$token" >&2
+      return 1
     fi
   done
 
+  if [ "$select_none" -eq 1 ] && { [ -n "${selected[*]-}" ] || [ "$select_all" -eq 1 ]; }; then
+    printf 'cannot combine none with other agent selections\n' >&2
+    return 1
+  fi
   if [ "$select_all" -eq 1 ]; then
     selected=()
-    for entry in ${entries[@]+"${entries[@]}"}; do
-      IFS='|' read -r key label aliases <<< "$entry"
-      selected+=("$key")
+    for entry in "$@"; do
+      selected+=("${entry%%|*}")
     done
   fi
+  printf '%s\n' "${selected[*]:-none}"
+}
 
-  if [ "${#selected[@]}" -eq 0 ]; then
-    printf 'none\n'
-  else
-    printf '%s\n' "${selected[*]}"
-  fi
+prompt_agent_target_multi_choice() {
+  local entry="" key="" label="" aliases=""
+  local reply="" selection=""
+  local ordinal=2
+
+  print_section "$style_blue" "Configure coding agents"
+  printf 'Select agents for Lean skill and MCP setup.\n' >&2
+  printf '  1) none (default)\n' >&2
+  for entry in "$@"; do
+    IFS='|' read -r key label aliases <<< "$entry"
+    printf '  %d) %s\n' "$ordinal" "$label" >&2
+    ordinal=$((ordinal + 1))
+  done
+  printf '  %d) all\n' "$ordinal" >&2
+  while true; do
+    printf 'Select agents [Enter: none; comma-separated selections allowed]: ' >&2
+    IFS= read -r reply || die "no agent selection received"
+    if selection="$(parse_agent_target_choices "$reply" "$@")"; then
+      printf '%s\n' "$selection"
+      return 0
+    fi
+  done
 }
