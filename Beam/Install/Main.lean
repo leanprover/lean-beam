@@ -19,7 +19,7 @@ def main (args : List String) : IO Unit := do
         | some generation =>
           let directory : System.FilePath := generation
           let payload := directory.fileName.getD ""
-          let prior ← Beam.Installation.readGenerationManifest (directory / "manifest.json") payload
+          let prior ← Beam.Install.Generation.read (directory / "manifest.json") payload
             (← Beam.Install.Checksum.select)
           pure prior.components.targets
       let manifest ← Beam.Install.Construction.construct source frontendSdk root
@@ -30,7 +30,7 @@ def main (args : List String) : IO Unit := do
   | ["verify-installed", root] =>
       Beam.Installation.validateInstalledRuntimeForReuse root
       discard <| Beam.Install.Construction.verify root
-  | ["generation-targets", path, payload] => Beam.Installation.printInstallManifestTargets path payload
+  | ["generation-targets", path, payload] => Beam.Install.Generation.printTargets path payload
   | ["layout"] => IO.println (Lean.toJson Beam.Installation.standaloneLayout).compress
   | "agy-mcp" :: args => Beam.Install.Agy.run args
   | ["codex-mcp", path, snapshot] => Beam.Install.ClientConfig.codexParallelTools path snapshot

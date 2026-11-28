@@ -1139,13 +1139,12 @@ read_active_manifest_targets() {
   # Interpret the same typed decoder and checksum code on a cold checkout.
   {
     cat "$repo_root/Beam/Installation/Components.lean"
-    sed '/^import Beam\.Installation\.Components$/d' "$repo_root/Beam/Install/Checksum.lean"
-    sed -e '/^import Beam\.Installation\.Components$/d' -e '/^import Beam\.Install\.Checksum$/d' \
-      "$repo_root/Beam/Installation/Manifest.lean"
+    sed '/^import Beam\./d' "$repo_root/Beam/Installation/Manifest.lean" \
+      "$repo_root/Beam/Install/Checksum.lean" "$repo_root/Beam/Install/Generation.lean"
     cat <<'LEAN'
 def main (args : List String) : IO Unit := do
   let [path, payload] := args | throw <| IO.userError "expected manifest path and generation"
-  Beam.Installation.printInstallManifestTargets path payload
+  Beam.Install.Generation.printTargets path payload
 LEAN
   } | env -u LEAN_SYSROOT -u LEAN_PATH -u LEAN_SRC_PATH "$sdk/bin/lean" --run /dev/stdin "$manifest" "$payload"
 }

@@ -4,8 +4,7 @@ Released under Apache 2.0 license as described in the file LICENSE.
 Author: Emilio J. Gallego Arias
 -/
 
-import Beam.Installation.Manifest
-import Beam.Install.Checksum
+import Beam.Install.Generation
 import Beam.Install.TargetBuild
 import Beam.CompilerRevision
 
@@ -17,7 +16,7 @@ private def require (condition : Bool) (message : String) : IO Unit :=
   unless condition do throw <| IO.userError message
 
 def generation (manifest : InstallManifest) : IO String := do
-  manifest.generation (← Checksum.select)
+  Generation.digest (← Checksum.select) manifest
 
 private partial def files (root directory : System.FilePath) : IO (Array System.FilePath) := do
   let mut result := #[]
@@ -59,7 +58,7 @@ private def finalizeWith (hashes : Checksum.Context) (root : System.FilePath) (s
   let manifest : InstallManifest := {
     schemaVersion := installManifestSchemaVersion, payloadHash := "", sourceCommit, components, artifacts
   }
-  let manifest := { manifest with payloadHash := ← manifest.generation hashes }
+  let manifest := { manifest with payloadHash := ← Generation.digest hashes manifest }
   IO.FS.writeFile (root / "manifest.json") ((toJson manifest).pretty ++ "\n")
   pure manifest
 
@@ -71,7 +70,7 @@ def finalize (root : System.FilePath) (sourceCommit : Option String)
 def verify (root : System.FilePath) : IO InstallManifest := do
   let hashes ← Checksum.select
   let manifest ← readInstallManifest (root / "manifest.json")
-  require ((← manifest.generation hashes) == manifest.payloadHash) "installation record changed after construction"
+  require ((← Generation.digest hashes manifest) == manifest.payloadHash) "installation record changed after construction"
   let actual ← inventory hashes root
   require (actual == manifest.artifacts) "installation files differ from the published inventory"
   checkTargets root manifest.components
