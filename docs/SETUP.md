@@ -197,7 +197,7 @@ installed wrappers directly.
 This section describes toolchain selection for checkout installations. Bundled Beam uses its
 [containing Lean installation](#use-beam-bundled-with-lean).
 
-The supported Lean release window is 4.34–4.36, including exact patch and release candidate
+The supported Lean release window is 4.34–4.37, including exact patch and release candidate
 versions. Beam builds a separate runtime for the exact Lean version each project uses. For a
 project outside this window, use a Beam revision that supports its existing toolchain. See
 [Compatibility](COMPATIBILITY.md) for the support policy.
@@ -235,7 +235,7 @@ For example, select two project toolchains in one invocation:
 To add a version while keeping the active Beam targets:
 
 ```bash
-./scripts/install-beam.sh --add-toolchain 4.36.0-rc2
+./scripts/install-beam.sh --add-toolchain 4.37.0-rc1
 ```
 
 Use `--add-custom-toolchain <name>` for an existing Elan link. Each retained SDK must still be

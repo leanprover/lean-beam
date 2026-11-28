@@ -90,7 +90,7 @@ and absence of a bug shared by every checker.
 
 ## Commands and availability
 
-Lean 4.35.0 and 4.36.0-rc1 provide integrated `lake check` and `lake comparator`. On Linux, with
+Lean 4.35+ provides integrated `lake check` and `lake comparator`. On Linux, with
 `bubblewrap` available, a solution project containing `lake-manifest.json`, and a reviewed challenge
 configuration at an absolute trusted path, run in the solution project. Prepare a clean checking
 environment and authenticate the challenge module and its referenced definitions before executing

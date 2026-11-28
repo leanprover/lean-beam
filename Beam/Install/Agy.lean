@@ -24,7 +24,8 @@ private def hex4? : List Char → Option (Nat × List Char)
       return ((((← digit a) * 16 + (← digit b)) * 16 + (← digit c)) * 16 + (← digit d), rest)
   | _ => none
 
-/-- Detect lone UTF-16 surrogate escapes that `Lean.Json.parse` would silently replace with U+FFFD. -/
+/-- Detect lone UTF-16 surrogate escapes so older Lean toolchains do not silently replace them
+with U+FFFD and Lean 4.37+ reports the same actionable error instead of generic invalid JSON. -/
 private def hasLoneSurrogate (text : String) : Bool := Id.run do
   if !text.contains "\\u" then return false
   let mut quoted := false
@@ -102,6 +103,8 @@ private def edit? (path command toolset text : String) (showPreview : Bool) : IO
       | .error _ =>
           if (parseAgyConfig text).isOk then
             throw <| invalid "the file contains comments or trailing commas the installer cannot preserve; remove them or use agy mcp add"
+          if hasLoneSurrogate text then
+            throw <| invalid "unsupported lone UTF-16 surrogate escape; edit the file manually or use agy mcp add"
           throw <| invalid "not valid JSON"
   let .ok rootMap := root.getObj? | throw <| invalid "root JSON value must be an object"
   let servers := (field? root "mcpServers").getD (Json.mkObj [])

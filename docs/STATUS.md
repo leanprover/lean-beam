@@ -189,7 +189,7 @@ client protocol.
 
 - Lean plugin loading currently depends on `-Dexperimental.module=true`.
 - Lean plugin loading is toolchain-keyed, not toolchain-agnostic.
-- The supported Lean release window is 4.34–4.36; the repository defaults to the 4.36.0-rc1
+- The supported Lean release window is 4.34–4.37; the repository defaults to the 4.37.0-rc1
   release candidate. Lean 4.28–4.33 are no longer supported.
 - Exact CI-validated toolchains use the latest stable point of each supported stable line plus
   the pinned RC before its stable release, as listed in
@@ -483,7 +483,7 @@ Near-term work is mostly about hardening and simplifying:
 
 ### Lean Support Window
 
-The supported window is 4.34–4.36. Lean 4.33 is retired because its module writer can miss
+The supported window is 4.34–4.37. Lean 4.33 is retired because its module writer can miss
 late output errors before Beam copies the generated artifact. The validated 4.34.1 producer
 checks stream failure after close. This correctness improvement satisfies the
 [minimum-version change rule](COMPATIBILITY.md#change-rule), which requires a benefit beyond
