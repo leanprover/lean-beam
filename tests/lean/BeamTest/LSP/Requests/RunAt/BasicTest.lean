@@ -6,6 +6,7 @@ Author: Emilio J. Gallego Arias
 
 import BeamTest.LSP.Requests.Interference
 import BeamTest.LSP.Requests.Support
+import BeamTest.LSP.Requests.RunAt.CommandLinterSupport
 
 open Lean
 open BeamTest.LSP.Scenario
@@ -557,6 +558,130 @@ def checkRunAtPlaceholderContexts : ScenarioM Unit := do
 
   closeDoc doc
 
+def checkRunAtCommandLinters : ScenarioM Unit := do
+  let path := "tests/scenario/docs/RunAtCommandLinters.lean"
+  let source ← IO.FS.readFile path
+  let some (_, line) := source.splitOn "\n" |>.zipIdx |>.find? (fun (text, _) =>
+      text.endsWith " -- command")
+    | throw <| IO.userError "missing command linter anchor"
+  let doc ← openDoc path
+  syncDoc doc
+  let pos : Lean.Lsp.Position := { line, character := 0 }
+  -- Document has a module docstring before the probe: command-mode shadow prefix keeps `cmdPos`
+  -- past the header, so `linter.style.header` does not falsely fire on either `runAt` or `runWith`.
+  let basic ← requireRunAtResponseSuccess "command probe skips header linter after module docstring" <|
+    ← sendRunAt doc { line := pos.line, character := pos.character, text := "example : True := trivial", storeHandle := true }
+  unless basic.messages.isEmpty do
+    throw <| IO.userError s!"expected no header linter diagnostics on command probe: {(toJson basic).compress}"
+  let some handle := basic.handle?
+    | throw <| IO.userError "expected stored command handle after command probe"
+  let continued ← requireRunAtResponseSuccess "command continuation skips header linter" <|
+    ← runWithHandle doc handle { text := "example : True := trivial" }
+  unless continued.messages.isEmpty do
+    throw <| IO.userError s!"expected no header linter diagnostics on continuation: {(toJson continued).compress}"
+
+  -- Genuine snippet-level and semantic linters remain active under `warningAsError` (no option
+  -- rewriting in Beam).
+  let longLine :=
+    "example (a b c d e f g h i j k l m n o p q r s t : Nat) : a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q + r + s + t = a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q + r + s + t := rfl"
+  for (label, text, needle) in [
+      ("longLine linter remains active", longLine, "line exceeds 100 chars"),
+      ("emptyLine linter remains active", "example : True := by\n\n  trivial", "empty line inside command"),
+      ("semantic linter remains active", "def triggerSemanticLinter : Nat := 1", "semantic probe lint")] do
+    for req in [
+        ← sendRunAt doc { line := pos.line, character := pos.character, text },
+        ← runWithHandle doc handle { text }] do
+      let res : Beam.LSP.RunAt.Result ← awaitResponseAs req
+      unless !res.success && res.messages.any (fun msg => msg.severity == .error && msg.text.contains needle) do
+        throw <| IO.userError s!"{label}: expected error containing '{needle}', got {(toJson res).compress}"
+  releaseHandle doc handle
+
+  -- A stored command handle preserves `set_option` updates made by the probed command itself.
+  let setOpt ← requireRunAtResponseSuccess "store handle after set_option" <|
+    ← sendRunAt doc {
+      line := pos.line, character := pos.character
+      text := "set_option linter.semanticProbe false", storeHandle := true
+    }
+  let some optHandle := setOpt.handle?
+    | throw <| IO.userError "expected stored handle after set_option command"
+  let afterOpt ← requireRunAtResponseSuccess "continuation preserves command set_option" <|
+    ← runWithHandle doc optHandle { text := "def triggerSemanticLinter : Nat := 1" }
+  unless afterOpt.messages.isEmpty do
+    throw <| IO.userError s!"expected set_option to persist on command handle: {(toJson afterOpt).compress}"
+  releaseHandle doc optHandle
+
+  -- Parse failures are classified directly from the shadow parse and rendered at probe-relative
+  -- coordinates (never misclassified by a second standalone parse).
+  let posFail : Beam.LSP.RunAt.Result ← awaitResponseAs <|
+    ← sendRunAt doc { line := pos.line, character := pos.character, text := "shadow_pos_fail" }
+  unless !posFail.success &&
+      posFail.messages.any (fun msg =>
+        msg.severity == .error &&
+          msg.text.contains "<runAt>:1:" &&
+          msg.text.contains "shadow parser rejected line > 1" &&
+          !msg.text.contains Beam.LSP.RunAt.runAtSupportsOneCommandOnlyCode) do
+    throw <| IO.userError s!"position-sensitive parse error misclassified: {(toJson posFail).compress}"
+  let multiLineErr : Beam.LSP.RunAt.Result ← awaitResponseAs <|
+    ← sendRunAt doc { line := pos.line, character := pos.character, text := "theorem broken : True :=\n  (" }
+  unless !multiLineErr.success &&
+      multiLineErr.messages.any (fun msg =>
+        msg.severity == .error &&
+          msg.text.contains "<runAt>:2:" &&
+          !msg.text.contains Beam.LSP.RunAt.runAtSupportsOneCommandOnlyCode) do
+    throw <| IO.userError s!"multiline parse error was not probe-relative: {(toJson multiLineErr).compress}"
+
+  -- CRLF and `\r\r\n` line endings in the document and in probes/handles must normalize only once
+  -- so parser offsets never shift and prior handle text survives intact in the continuation's map.
+  changeDoc doc { line := pos.line, character := 0, insert := "def crlfAnchor : Nat := 1\r\n" }
+  syncDoc doc
+  let crlfFirst ← requireRunAtResponseSuccess "CRLF document and probe" <|
+    ← sendRunAt doc {
+      line := pos.line + 1, character := 0
+      text := "def crlfProbeOne : Nat := 1 -- note\r\r\n  + 2"
+      storeHandle := true
+    }
+  unless crlfFirst.messages.isEmpty do
+    throw <| IO.userError s!"CRLF probe emitted unexpected diagnostics: {(toJson crlfFirst).compress}"
+  let some crlfHandle := crlfFirst.handle?
+    | throw <| IO.userError "expected stored handle after CRLF probe"
+  let crlfNext ← requireRunAtResponseSuccess "CRLF continuation" <|
+    ← runWithHandle doc crlfHandle {
+      text := "example : crlfProbeOne = 3 := rfl"
+      storeHandle := true
+    }
+  unless crlfNext.messages.isEmpty do
+    throw <| IO.userError s!"CRLF continuation emitted unexpected diagnostics: {(toJson crlfNext).compress}"
+  let some crlfHandle2 := crlfNext.handle?
+    | throw <| IO.userError "expected stored handle after CRLF continuation"
+  let crlfInspect ← requireRunAtResponseSuccess "CRLF continuation preserves handle source map" <|
+    ← runWithHandle doc crlfHandle2 {
+      text :=
+        "run_cmd do\n  let src := String.Pos.Raw.extract (← Lean.getFileMap).source 0 (← read).cmdPos\n  let hasFirst := src.contains \"def crlfProbeOne : Nat := 1 -- note\\r\\n  + 2\"\n  let hasSecond := src.contains \"example : crlfProbeOne = 3 := rfl\"\n  unless hasFirst && hasSecond do\n    throwError \"shadow map corrupted across CRLF continuations\""
+    }
+  unless crlfInspect.messages.isEmpty do
+    throw <| IO.userError s!"CRLF map check emitted unexpected diagnostics: {(toJson crlfInspect).compress}"
+  releaseHandle doc crlfHandle2
+  releaseHandle doc crlfHandle
+  closeDoc doc
+
+  -- In a document with no module docstring before the probe, `linter.style.header` still fires.
+  let noDocPath := "tests/scenario/docs/RunAtCommandLintersNoDoc.lean"
+  let noDocSource ← IO.FS.readFile noDocPath
+  let some (_, noDocLine) := noDocSource.splitOn "\n" |>.zipIdx |>.find? (fun (text, _) =>
+      text.endsWith "-- probe-first")
+    | throw <| IO.userError "missing no-docstring anchor"
+  let noDoc ← openDoc noDocPath
+  syncDoc noDoc
+  let missingDoc : Beam.LSP.RunAt.Result ← awaitResponseAs <|
+    ← sendRunAt noDoc {
+      line := noDocLine, character := 0
+      text := "set_option warningAsError true in\nexample : True := trivial"
+    }
+  unless !missingDoc.success &&
+      missingDoc.messages.any (fun msg => msg.severity == .error && msg.text.contains "missing module docstring") do
+    throw <| IO.userError s!"expected header linter to fire without module docstring, got {(toJson missingDoc).compress}"
+  closeDoc noDoc
+
 def checkRunAtWithStandardLspInterference : ScenarioM Unit := do
   let runAtDoc ← openDoc "tests/scenario/docs/SimpleProof.lean"
   let editDoc ← openDoc "tests/scenario/docs/SimpleProofB.lean"
@@ -577,6 +702,7 @@ def run : ScenarioM Unit := do
   checkRunAtElaborationAborts
   checkRunAtResourceLimits
   checkRunAtSilentDiagnostics
+  checkRunAtCommandLinters
   checkRunAtOneCommandOnly
   checkRunAtTheoremSuccessOmitsSilentMessages
   checkRunAtTheoremProofFailure

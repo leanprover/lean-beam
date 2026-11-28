@@ -193,17 +193,29 @@ private def boundedNameString (name : Name) (limit : Nat) : String × Bool := Id
     truncated := true
   return (String.intercalate "." parts.toList.reverse, truncated)
 
-private def snippetRange? (text : String) (ref : Syntax) : Option Lean.Lsp.Range := do
+private def snippetRange?
+    (text : String)
+    (fileMap? : Option FileMap)
+    (shadow? : Option (String × String.Pos.Raw))
+    (ref : Syntax) : Option Lean.Lsp.Range := do
   -- Bounds alone cannot establish provenance: a custom trace may carry syntax from another file.
-  -- Comparing source strings is bounded too; for larger inputs, omit the optional range.
-  guard (text.utf8ByteSize <= maxSnippetSourceBytes)
+  -- `String` equality (`lean_string_eq`) short-circuits on pointer equality and byte length first.
+  let fileMap ← fileMap?
   let source ← ref.getSubstring?
-  guard (source.str == text)
   let start ← ref.getPos?
   let stop ← ref.getTailPos?
-  guard (start <= stop && stop.byteIdx <= text.utf8ByteSize)
-  let fileMap := text.toFileMap
-  return { start := fileMap.utf8PosToLspPos start, «end» := fileMap.utf8PosToLspPos stop }
+  match shadow? with
+  | none =>
+      guard (source.str == text)
+      guard (start <= stop && stop.byteIdx <= text.utf8ByteSize)
+      return { start := fileMap.utf8PosToLspPos start, «end» := fileMap.utf8PosToLspPos stop }
+  | some (shadowSource, offset) =>
+      let probeEnd : String.Pos.Raw := ⟨offset.byteIdx + text.utf8ByteSize⟩
+      guard (offset <= start && start <= stop && stop <= probeEnd)
+      guard (source.str == shadowSource)
+      let relStart : String.Pos.Raw := ⟨start.byteIdx - offset.byteIdx⟩
+      let relStop : String.Pos.Raw := ⟨stop.byteIdx - offset.byteIdx⟩
+      return { start := fileMap.utf8PosToLspPos relStart, «end» := fileMap.utf8PosToLspPos relStop }
 
 private structure Observation where
   key : List Nat
@@ -300,10 +312,17 @@ private def Work.level : Work → Nat
 /-- Visit complete shallow levels before deep descendants. Sequence cursors avoid expanding a
 wide array into a work queue. Both retained candidates and pending cursors are bounded by visits.
 Context wrappers count as levels, matching the existing depth limit. -/
-private def explore (startNs stopNs : Nat) (states : Array TraceState) (text : String) : Explored := Id.run do
+private def explore (startNs stopNs : Nat) (states : Array TraceState) (text : String)
+    (shadow? : Option (String × String.Pos.Raw) := none)
+    (submittedByteSize : Nat := text.utf8ByteSize) : Explored := Id.run do
   let origin := startNs.toFloat / 1000000000
   let stop := stopNs.toFloat / 1000000000
   let elapsedNs := stopNs - startNs
+  let fileMap? :=
+    if submittedByteSize <= maxSnippetSourceBytes && text.utf8ByteSize <= maxSnippetSourceBytes then
+      some text.toFileMap
+    else
+      none
   let mut levels : Array (List Work) := Array.replicate (maxDepth + 1) []
   if !states.isEmpty then levels := levels.set! 0 [.states 0]
   let mut e : Explored := {}
@@ -325,7 +344,7 @@ private def explore (startNs stopNs : Nat) (states : Array TraceState) (text : S
           thread := state.tid
           fuel := maxDepth
           pathRev := [ri, si]
-          range? := snippetRange? text item.ref
+          range? := snippetRange? text fileMap? shadow? item.ref
         }
         (e, tasks) := dispatch origin stop elapsedNs item.msg frame e
         if ri + 1 < state.traces.size then tasks := tasks.push (.roots si (ri + 1))
@@ -383,8 +402,10 @@ private def materialize (explored : Explored) (cap : Nat) : Projection := Id.run
       headers := result.headers.push observation.header}
   return result
 
-private def project (startNs stopNs : Nat) (states : Array TraceState) (text : String) : Projection :=
-  materialize (explore startNs stopNs states text) maxSpans
+private def project (startNs stopNs : Nat) (states : Array TraceState) (text : String)
+    (shadow? : Option (String × String.Pos.Raw) := none)
+    (submittedByteSize : Nat := text.utf8ByteSize) : Projection :=
+  materialize (explore startNs stopNs states text shadow? submittedByteSize) maxSpans
 
 private def Projection.result (projection : Projection) (startNs stopNs : Nat) : Result := {
     elapsedNs := stopNs - startNs
@@ -395,8 +416,10 @@ private def Projection.result (projection : Projection) (startNs stopNs : Nat) :
 
 /-- Project a bounded forest without evaluating lazy labels or pretty-printing expressions.
 The limits bound this projection and its response, not Lean's upstream trace allocation. -/
-def collect (startNs stopNs : Nat) (states : Array TraceState) (text : String) : Result :=
-  (project startNs stopNs states text).result startNs stopNs
+def collect (startNs stopNs : Nat) (states : Array TraceState) (text : String)
+    (shadow? : Option (String × String.Pos.Raw) := none)
+    (submittedByteSize : Nat := text.utf8ByteSize) : Result :=
+  (project startNs stopNs states text shadow? submittedByteSize).result startNs stopNs
 
 private def renderLabel (header : MessageData) : BaseIO (Option String) := do
   -- Use Lean's context-aware renderer, as its profiler exporter does. A custom label can perform
@@ -414,8 +437,9 @@ Cancellation is checked between labels, never by abandoning an active formatter.
 strings escape; trace headers and their contexts cannot be retained in results or handles. -/
 def collectWithLabels {m : Type → Type} [Monad m] [MonadLiftT BaseIO m]
     (checkCancelled : m Unit) (startNs stopNs : Nat) (states : Array TraceState)
-    (text : String) : m Result := do
-  let projection := project startNs stopNs states text
+    (text : String) (shadow? : Option (String × String.Pos.Raw) := none)
+    (submittedByteSize : Nat := text.utf8ByteSize) : m Result := do
+  let projection := project startNs stopNs states text shadow? submittedByteSize
   let mut result := projection.result startNs stopNs
   for index in (select result.spans).indices do
     checkCancelled

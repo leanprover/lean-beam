@@ -215,6 +215,81 @@ def checkProjection : IO Unit := do
     "option restoration did not restore every profiler option"
   require (restored.get (α := Nat) `pp.width 0 == 72) "option restoration discarded command option changes"
 
+  -- Command-mode shadow prefixes must rebase trace ranges back to snippet-relative UTF-16
+  -- coordinates and reject syntax originating from the prefix or a foreign string.
+  let shadowPrefix := "import Init\n/-! header -/\n"
+  let snippet := "-- éα😀 tok\nexample : True := trivial"
+  let shadow := shadowPrefix ++ snippet
+  let offset := shadowPrefix.rawEndPos
+  let mkOriginalRef (src : String) (start stop : String.Pos.Raw) (val : String) : Syntax :=
+    let lead : Substring.Raw := { str := src, startPos := start, stopPos := start }
+    let trail : Substring.Raw := { str := src, startPos := stop, stopPos := stop }
+    Syntax.atom (.original lead start trail stop) val
+  let tokOffset : String.Pos.Raw := ⟨offset.byteIdx + ("-- éα😀 ".utf8ByteSize)⟩
+  let tokEnd : String.Pos.Raw := ⟨tokOffset.byteIdx + 3⟩
+  let exOffset : String.Pos.Raw := ⟨offset.byteIdx + ("-- éα😀 tok\n".utf8ByteSize)⟩
+  let exEnd : String.Pos.Raw := ⟨exOffset.byteIdx + 7⟩
+  let foreignSrc := String.ofList (List.replicate shadow.utf8ByteSize 'x')
+  let shadowTraces := ({} : PersistentArray TraceElem)
+    |>.push { ref := mkOriginalRef shadow tokOffset tokEnd "tok", msg := root }
+    |>.push { ref := mkOriginalRef shadow exOffset exEnd "example", msg := root }
+    |>.push { ref := mkOriginalRef shadow ⟨7⟩ ⟨11⟩ "Init", msg := root }
+    |>.push { ref := mkOriginalRef foreignSrc tokOffset tokEnd "tok", msg := root }
+  let shadowProjected := Beam.LSP.RunAt.Profile.collect 1000000000 2000000000
+    #[{ state with traces := shadowTraces }] snippet (shadow? := some (shadow, offset))
+  -- `"-- éα😀 "` is 8 UTF-16 code units (`-`, `-`, ` `, `é`, `α`, surrogate pair for `😀`, ` `).
+  let expectedTokRange : Lean.Lsp.Range :=
+    { start := { line := 0, character := 8 }, «end» := { line := 0, character := 11 } }
+  let expectedExRange : Lean.Lsp.Range :=
+    { start := { line := 1, character := 0 }, «end» := { line := 1, character := 7 } }
+  let rootSpans := shadowProjected.spans.filter (·.category == "root")
+  require (rootSpans.size == 4) "shadow projection lost expected root spans"
+  require (rootSpans[0]!.range? == some expectedTokRange)
+    s!"shadow projection failed UTF-16 rebasing: got {repr rootSpans[0]!.range?}"
+  require (rootSpans[1]!.range? == some expectedExRange)
+    s!"shadow projection failed line rebasing: got {repr rootSpans[1]!.range?}"
+  require (rootSpans[2]!.range?.isNone)
+    "shadow projection leaked a span from the document prefix"
+  require (rootSpans[3]!.range?.isNone)
+    "shadow projection accepted a span from a foreign string"
+
+  -- Large shadows (> 8192 bytes) keep ranges matching the full shadow source and reject
+  -- equal-length foreign sources that happen to share the trailing `\n` + probe suffix.
+  let largePrefixA := "-- " ++ String.ofList (List.replicate 9000 'a') ++ "\n"
+  let largePrefixB := "-- " ++ String.ofList (List.replicate 9000 'b') ++ "\n"
+  let largeShadow := largePrefixA ++ snippet
+  let collidingForeign := largePrefixB ++ snippet
+  let largeOffset := largePrefixA.rawEndPos
+  let largeTokOffset : String.Pos.Raw := ⟨largeOffset.byteIdx + ("-- éα😀 ".utf8ByteSize)⟩
+  let largeTokEnd : String.Pos.Raw := ⟨largeTokOffset.byteIdx + 3⟩
+  let largeTraces := ({} : PersistentArray TraceElem)
+    |>.push { ref := mkOriginalRef largeShadow largeTokOffset largeTokEnd "tok", msg := root }
+    |>.push { ref := mkOriginalRef collidingForeign largeTokOffset largeTokEnd "tok", msg := root }
+  let largeProjected := Beam.LSP.RunAt.Profile.collect 1000000000 2000000000
+    #[{ state with traces := largeTraces }] snippet (shadow? := some (largeShadow, largeOffset))
+  let largeRootSpans := largeProjected.spans.filter (·.category == "root")
+  require (largeRootSpans.size == 2) "large shadow projection lost expected spans"
+  require (largeRootSpans[0]!.range? == some expectedTokRange)
+    s!"genuine large shadow lost snippet range: got {repr largeRootSpans[0]!.range?}"
+  require (largeRootSpans[1]!.range?.isNone)
+    "large shadow accepted a range from a colliding foreign source"
+
+  -- The 8192-byte snippet limit applies to the submitted text before CRLF normalization.
+  let crlfOverLimitSubmitted := String.ofList (List.replicate 8190 'a') ++ "\r\n\r\n"
+  let crlfNormalized := crlfOverLimitSubmitted.crlfToLf
+  require (crlfOverLimitSubmitted.utf8ByteSize == 8194 && crlfNormalized.utf8ByteSize == 8192)
+    "unexpected CRLF limit fixture sizes"
+  let overLimitShadow := shadowPrefix ++ crlfNormalized
+  let overLimitTrace := ({} : PersistentArray TraceElem).push
+    { ref := mkOriginalRef overLimitShadow offset ⟨offset.byteIdx + 4⟩ "aaaa", msg := root }
+  let overLimitProjected := Beam.LSP.RunAt.Profile.collect 1000000000 2000000000
+    #[{ state with traces := overLimitTrace }] crlfNormalized
+    (shadow? := some (overLimitShadow, offset))
+    (submittedByteSize := crlfOverLimitSubmitted.utf8ByteSize)
+  let overLimitRoots := overLimitProjected.spans.filter (·.category == "root")
+  require (overLimitRoots.size == 1 && overLimitRoots[0]!.range?.isNone)
+    "snippet byte limit was not enforced before CRLF normalization"
+
 def checkProofs : ScenarioM Unit := do
   let doc ← openDoc "tests/scenario/docs/ProfileProof.lean"
   syncDoc doc
@@ -392,6 +467,11 @@ def checkCommands : ScenarioM Unit := do
   let profile ← profileOf result
   require (hasCategory profile "beam.profile.left" && hasCategory profile "beam.profile.right")
     "whole theorem omitted asynchronous proof body"
+  require (profile.spans.any (·.range?.isSome))
+    "shadow-prefixed command probe dropped all snippet ranges"
+  require (profile.spans.all fun span =>
+      span.range?.all (fun r => r.start.line < 4 && r.end.line < 4))
+    "shadow-prefixed command probe leaked document-relative line numbers into profile ranges"
   let some handle := result.handle? | throw <| IO.userError "missing command handle"
   let check ← runWithHandle doc handle { text := "profile_check_command" }
   ProfileContractsTest.expectProfileRequired check
@@ -419,6 +499,47 @@ def checkCommands : ScenarioM Unit := do
   }
   require annotated.success "profiling a documented/attributed declaration used the wrong snapshot"
   let _ ← profileOf annotated
+
+  -- End-to-end large-shadow (> 8,192 bytes) profiled command + handle continuation:
+  -- verifies real parser/elaborator preserve shadow provenance and snippet-relative ranges.
+  let padLine := "-- " ++ String.ofList (List.replicate 80 'p') ++ "\n"
+  let padCount := 120
+  let largePad := String.join (List.replicate padCount padLine)
+  require (largePad.utf8ByteSize > 8192) "large-shadow integration padding must exceed 8,192 bytes"
+  changeDoc doc { line := 22, character := 0, insert := largePad }
+  syncDoc doc
+  let largeReq ← sendRunAt doc {
+    line := 22 + padCount, character := 0
+    text := "theorem largeShadowProfiled : True := by\n  profile_left\n  profile_right\n  trivial"
+    profile := true, storeHandle := true
+  }
+  let largeResult ← awaitResult largeReq
+  require largeResult.success "large-shadow profiled command failed"
+  let largeProfile ← profileOf largeResult
+  require (hasCategory largeProfile "beam.profile.left" && hasCategory largeProfile "beam.profile.right")
+    "large-shadow profiled command omitted tactic breakdown"
+  require (largeProfile.spans.any (·.range?.isSome))
+    "large-shadow profiled command dropped all snippet ranges"
+  require (largeProfile.spans.all fun span =>
+      span.range?.all (fun r => r.start.line < 4 && r.end.line < 4))
+    "large-shadow profiled command leaked document-relative lines into profile ranges"
+  let some largeHandle := largeResult.handle?
+    | throw <| IO.userError "missing handle from large-shadow profiled command"
+  let largeCont ← runWithHandle doc largeHandle {
+    text := "example : True := by\n  profile_right\n  trivial"
+    profile := true
+  }
+  let largeContResult ← awaitResult largeCont
+  require largeContResult.success "large-shadow profiled handle continuation failed"
+  let largeContProfile ← profileOf largeContResult
+  require (hasCategory largeContProfile "beam.profile.right" && !hasCategory largeContProfile "beam.profile.left")
+    "large-shadow handle continuation reported unexpected tactic categories"
+  require (largeContProfile.spans.any (·.range?.isSome))
+    "large-shadow handle continuation dropped all snippet ranges"
+  require (largeContProfile.spans.all fun span =>
+      span.range?.all (fun r => r.start.line < 3 && r.end.line < 3))
+    "large-shadow handle continuation leaked shadow-relative lines into profile ranges"
+  releaseHandle doc largeHandle
   closeDoc doc
 
 def checkCancellationAndStaleness : ScenarioM Unit := do

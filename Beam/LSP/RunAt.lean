@@ -26,9 +26,11 @@ This module owns the public `$/lean/runAt` method plus the related handle contin
 
 Execution invariants (a probe is the Lean text supplied by the current request):
 
-- The document position selects a semantic starting state. Newly parsed syntax uses positions
-  relative to the probe, interpreted with that exact text and the parser's `<runAt>` file name.
-  A speculative command's `cmdPos` comes from its own syntax, not the document command.
+- The document position selects a semantic starting state. Tactic probes parse and elaborate
+  relative to `text` alone; command probes parse and elaborate `text` after a normalized shadow
+  prefix of the preceding document (and any prior command-handle steps) so parser offsets,
+  `fileMap`, and `cmdPos` agree while preserving the document's module header for file-level
+  linters such as `linter.style.header`. Both use the parser's `<runAt>` file name.
 - Every execution installs fresh source context and cancellation, including `runWith` from a
   handle created with different text. These are updates to derived state; elaboration must not
   mutate the real document or another request's state.
@@ -232,19 +234,20 @@ def withInnerCancelToken (k : IO.CancelToken → RequestM α) : RequestM α := d
     finished.resolve ()
 
 /--
-Run using the saved command state. `stx` must have been parsed from `text` with file name `<runAt>`;
-the saved snapshot's syntax and document source do not describe this speculative input.
+Run using the saved command state. `stx` must have been parsed from `fileMap`'s source with file
+name `<runAt>`; `fallbackCmdPos` is the start offset of the speculative command inside that source.
 -/
 def runCommandElabMWithCancel
     (snap : Snapshots.Snapshot)
     (stx : Syntax)
-    (text : String)
+    (fileMap : FileMap)
+    (fallbackCmdPos : String.Pos.Raw)
     (cancelTk? : Option IO.CancelToken)
     (c : Elab.Command.CommandElabM α) : EIO Exception α := do
   let ctx : Command.Context := {
-    cmdPos := stx.getPos? |>.getD 0
+    cmdPos := stx.getPos? |>.getD fallbackCmdPos
     fileName := "<runAt>"
-    fileMap := text.toFileMap
+    fileMap
     snap? := none
     cancelTk?
   }
@@ -313,21 +316,69 @@ def maybeAttachHandle
 def runAtSupportsOneCommandOnlyCode : String :=
   "runAtSupportsOneCommandOnly"
 
+private structure ParsedCommandInput where
+  stx : Syntax
+  fileMap : FileMap
+  shadowSource : String
+  offset : String.Pos.Raw
+  normalizedText : String
+
 private inductive CommandParseResult where
-  | ok (stx : Syntax)
+  | ok (parsed : ParsedCommandInput)
   | extraInput (err : String)
   | error (err : String)
 
-private def parseOneCommandText (env : Environment) (text : String) : CommandParseResult :=
-  let p := Parser.andthenFn Parser.whitespace (Parser.categoryParserFnImpl `command)
-  let ictx := Parser.mkInputContext text "<runAt>"
-  let s := p.run ictx { env, options := {} } (Parser.getTokenTable env) (Parser.mkParserState text)
-  if !s.allErrors.isEmpty then
-    .error (s.toErrorMsg ictx)
-  else if ictx.atEnd s.pos then
-    .ok s.stxStack.back
+/-- Ensure a non-empty command shadow prefix ends in `\n` so the probed command starts at column 0.
+Do not re-normalize line endings here: `String.crlfToLf` is not idempotent on `\r\r\n`, so the file
+worker's map and retained handle prefixes are kept verbatim and only incoming probe text is
+normalized once. -/
+private def ensureShadowPrefixNewline (prefixText : String) : String :=
+  if prefixText.isEmpty || prefixText.endsWith "\n" then
+    prefixText
   else
-    .extraInput ((s.mkError "end of input").toErrorMsg ictx)
+    prefixText ++ "\n"
+
+private def commandShadowPrefixForDoc (doc : FileWorker.EditableDocument)
+    (snap : Snapshots.Snapshot) : String :=
+  -- `doc.meta.text.source` is the file worker's exact parser source that `snap.endPos` indexes.
+  let source := doc.meta.text.source
+  let endPos : String.Pos.Raw := ⟨min snap.endPos.byteIdx source.utf8ByteSize⟩
+  ensureShadowPrefixNewline (String.Pos.Raw.extract source 0 endPos)
+
+private def renderShadowParseErrors (normalizedText : String) (offset : String.Pos.Raw)
+    (s : Parser.ParserState) : String := Id.run do
+  let fileMap := normalizedText.toFileMap
+  let mut errStr := ""
+  for (pos, _stk, err) in s.allErrors do
+    if !errStr.isEmpty then
+      errStr := errStr ++ "\n"
+    let relPos : String.Pos.Raw :=
+      if pos.byteIdx >= offset.byteIdx then ⟨pos.byteIdx - offset.byteIdx⟩ else 0
+    errStr := errStr ++ Lean.mkErrorStringWithPos "<runAt>" (fileMap.toPosition relPos) (toString err)
+  return errStr
+
+private def parseOneCommandText (env : Environment) (shadowPrefix text : String) :
+    CommandParseResult :=
+  let prefixText := ensureShadowPrefixNewline shadowPrefix
+  let normalizedText := text.crlfToLf
+  let combined := prefixText ++ normalizedText
+  let offset : String.Pos.Raw := prefixText.rawEndPos
+  let p := Parser.andthenFn Parser.whitespace (Parser.categoryParserFnImpl `command)
+  let ictx := Parser.mkInputContext combined "<runAt>" (normalizeLineEndings := false)
+  let initState := { Parser.mkParserState combined with pos := offset }
+  let s := p.run ictx { env, options := {} } (Parser.getTokenTable env) initState
+  if !s.allErrors.isEmpty then
+    .error (renderShadowParseErrors normalizedText offset s)
+  else if !ictx.atEnd s.pos then
+    .extraInput (renderShadowParseErrors normalizedText offset (s.mkError "end of input"))
+  else
+    .ok {
+      stx := s.stxStack.back
+      fileMap := ictx.fileMap
+      shadowSource := ictx.inputString
+      offset
+      normalizedText
+    }
 
 /--
 Parse tactic probe text as the body of a `by` block. `tacticSeq` saves the position of the first
@@ -391,21 +442,22 @@ private def collectSnapshotTaskArtifacts
   let profileStates := if profile then snapshots.map (·.traces) else #[]
   return (messages, traces, profileStates)
 
-def runCommandText (snap : Snapshots.Snapshot) (text : String) (profile : Bool := false) :
+def runCommandText (snap : Snapshots.Snapshot) (shadowPrefix text : String)
+    (profile : Bool := false) :
     RequestM (Result × Option StoredHandleState) := do
   checkRequestCancelled
   withInnerCancelToken fun innerCancelTk => do
-    let stx ←
-      match parseOneCommandText snap.env text with
-      | .ok stx => pure stx
+    let parsed ←
+      match parseOneCommandText snap.env shadowPrefix text with
+      | .ok parsed => pure parsed
       | .extraInput err => return (oneCommandOnlyResult err, none)
       | .error err => return (errorResult err, none)
-    if profile && stx.isOfKind ``Lean.guardMsgsCmd then
+    if profile && parsed.stx.isOfKind ``Lean.guardMsgsCmd then
       throw profileGuardMsgsError
     let startNs ← if profile then IO.monoNanosNow else pure 0
     let (output, response) ← IO.FS.withIsolatedStreams do
       EIO.toBaseIO do
-        runCommandElabMWithCancel snap stx text (some innerCancelTk) do
+        runCommandElabMWithCancel snap parsed.stx parsed.fileMap parsed.offset (some innerCancelTk) do
           -- The incoming snapshot can carry already-accounted-for async work from the saved file.
           -- A speculative command result should include only tasks spawned by this command.
           modify fun state => { state with snapshotTasks := #[] }
@@ -419,7 +471,7 @@ def runCommandText (snap : Snapshots.Snapshot) (text : String) (profile : Bool :
           let initialTraceCount := (← getTraces).size
           let mut interrupt? : Option Exception := none
           let error? ← try
-            Elab.Command.elabCommandTopLevel stx
+            Elab.Command.elabCommandTopLevel parsed.stx
             pure none
           catch ex =>
             if ex.isInterrupt && !profile then
@@ -443,7 +495,9 @@ def runCommandText (snap : Snapshots.Snapshot) (text : String) (profile : Bool :
               let stopNs ← IO.monoNanosNow
               pure <| some (← Profile.collectWithLabels
                 (Elab.Command.liftCoreM Core.checkInterrupted) startNs stopNs
-                (#[state.traceState] ++ profileStates) text)
+                (#[state.traceState] ++ profileStates) parsed.normalizedText
+                (shadow? := some (parsed.shadowSource, parsed.offset))
+                (submittedByteSize := text.utf8ByteSize))
             else pure none
           let state := if profile then { state with
               scopes := Profile.restoreScopes snap.cmdState.scopes state.scopes
@@ -474,6 +528,7 @@ def runCommandText (snap : Snapshots.Snapshot) (text : String) (profile : Bool :
     let nextHandle? :=
       if result.success then
         some <| StoredHandleState.command { snap with cmdState := newState }
+          (ensureShadowPrefixNewline parsed.shadowSource)
       else
         none
     return (result, nextHandle?)
@@ -684,7 +739,9 @@ def handleRunAt (p : Params) : RequestM (RequestTask Result) := do
         | none =>
             withRunAtSnapAtPos p.position fun snap => do
               checkRequestCancelled
-              let (result, state?) ← runCommandText snap p.text (p.profile?.getD false)
+              let doc ← RequestM.readDoc
+              let shadowPrefix := commandShadowPrefixForDoc doc snap
+              let (result, state?) ← runCommandText snap shadowPrefix p.text (p.profile?.getD false)
               maybeAttachHandle result storeHandle state?
 
 def handleRunWith (p : RunWithParams) : RequestM (RequestTask Result) := do
@@ -695,8 +752,8 @@ def handleRunWith (p : RunWithParams) : RequestM (RequestTask Result) := do
       checkRequestCancelled
       let (result, state?) ←
         match stored.state with
-        | .command snapshot =>
-            runCommandText snapshot p.text (p.profile?.getD false)
+        | .command snapshot shadowPrefix =>
+            runCommandText snapshot shadowPrefix p.text (p.profile?.getD false)
         | .proof snapshot =>
             let initialProofState ← proofStateOfSnapshot snapshot
             runTacticText snapshot initialProofState p.text (p.profile?.getD false)
