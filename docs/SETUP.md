@@ -183,12 +183,6 @@ project runtimes. No separate library setup is required.
 The agent flags install the bundled Lean skill into the corresponding agent home. Rocq goal
 probes and the Rocq skill are installed separately from the frozen [rocq-beam](https://github.com/ejgallego/rocq-beam) project.
 
-If you previously installed the Rocq skill with `--rocq-skill`, move that agent home's
-`skills/rocq-beam` directory aside before installing from `rocq-beam`. The old copy uses a
-`.lean-beam-skill` ownership marker; the standalone installer requires `.rocq-beam-skill` and
-refuses to overwrite the old directory. Install the standalone Rocq skill for the same agent,
-then restart active agent sessions so they load the new `rocq-beam` commands.
-
 The installer requires `elan` on `PATH`. Make sure `~/.local/bin` is on `PATH` before using the
 installed wrappers directly.
 
@@ -197,18 +191,20 @@ installed wrappers directly.
 This section describes toolchain selection for checkout installations. Bundled Beam uses its
 [containing Lean installation](#use-beam-bundled-with-lean).
 
-The supported Lean release window is 4.34–4.37. The repository defaults to 4.37.0-rc1, a release
-candidate. For a project outside that window, use a Beam revision that supports its existing
-toolchain. Keep the project's `lean-toolchain` and dependency pins unchanged unless upgrading the
-project itself is the task.
+The current supported Lean release window and default toolchain live in
+[`compatible-lean-release-lines`](../compatible-lean-release-lines),
+[`lean-toolchain`](../lean-toolchain), and [Compatibility Policy](COMPATIBILITY.md#current-targets).
+For a project outside that window, use a Beam revision that supports its existing toolchain. Keep
+the project's `lean-toolchain` and dependency pins unchanged unless upgrading the project itself is
+the task.
 
 Lean Beam distinguishes exact validated toolchains from compatible release lines. Exact toolchains
 listed in [`validated-lean-toolchains`](../validated-lean-toolchains) receive dedicated Linux
 compatibility jobs. The [CI macOS mode](TESTING.md#ci-map) selects one combined job or the full
-macOS matrix. Installer tests prebuild every validated toolchain in either mode.
-That list contains the latest stable point release in each stable line (4.34.1, 4.35.0, and
-4.36.0), plus the pinned 4.37.0-rc1 until 4.37 has a stable release. Other RCs and superseded
-stable points use local qualification.
+macOS matrix. Installer tests prebuild every validated toolchain in either mode. That list contains
+the latest stable point release in each supported stable line, plus the pinned RC in
+[`lean-toolchain`](../lean-toolchain) when the newest line has not yet shipped a stable release.
+Other RCs and superseded stable points use local qualification.
 The repository file is the installer's validated allowlist, rather than a runtime-selection policy.
 
 [`compatible-lean-release-lines`](../compatible-lean-release-lines) lists canonical Lean release
