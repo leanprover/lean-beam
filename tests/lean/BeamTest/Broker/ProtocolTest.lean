@@ -2355,7 +2355,12 @@ private partial def waitForUnreapedExit
     cmd := "ps"
     args := #["-p", toString (Beam.processChildPid child), "-o", "stat="]
   }
-  if status.exitCode == 0 && status.stdout.trimAscii.toString.startsWith "Z" then
+  let stat := status.stdout.trimAscii.toString
+  if status.exitCode != 0 || stat.isEmpty then
+    -- Lean 4.37+ reaps `IO.Process.Child` via libuv while retaining its cached exit status;
+    -- yield briefly so the background exit callback finishes storing that status.
+    IO.sleep 10
+  else if stat.startsWith "Z" then
     pure ()
   else if tries == 0 then
     throw <| IO.userError "owned fixture process did not exit before cleanup"
