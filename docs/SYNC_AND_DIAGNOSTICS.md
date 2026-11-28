@@ -400,7 +400,7 @@ ordering and correlation contract in the broker stream tests and
 Required diagnostic delivery is bounded to 64 pending notifications and 16 MiB of serialized
 pending diagnostic frames per connection. These limits apply to the waiting queue, not the total
 number of Lean messages. A burst can exhaust them even in an error-free file, particularly with
-`+all-diagnostics`. Beam waits for request cleanup and reports `internalError` when another complete
+`--diagnostics all`. Beam waits for request cleanup and reports `internalError` when another complete
 frame can safely be sent; it does not report successful delivery after discarding diagnostics.
 An uncertain physical send still requires abandoning the connection, and a terminal response is
 never followed by a replacement response. A delivery failure does not undo work already completed;
@@ -437,16 +437,17 @@ both protocol eras. Events include path, URI, version, range, severity, message 
 `completion_blocking=true` when a diagnostic is known to block file completion. They are
 request-scoped observations; save-blocking evidence is attached to the final sync/save verdict.
 
-MCP clients that cannot conveniently collect interleaved notifications can call `lean_sync` or
-`lean_refresh` with `diagnostics_in_result: true` to replay diagnostics in the final structured
-result. By default replay and streaming use an error-only diagnostic filter. Final replay
-intentionally duplicates any matching diagnostics already consumed live. For synced-file requests,
-`diagnostic_scope: "all"` widens streamed and replayed diagnostic output to warnings, information,
-and hints.
+`lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save` (and their CLI counterparts) always
+return selected same-document diagnostics in `diagnostics.items`. By default (`diagnostics: "errors"`
+/ `--diagnostics errors`) both live streaming and `diagnostics.items` include errors (plus any
+blockers). Passing `diagnostics: "all"` (`--diagnostics all` on CLI) widens both streamed and final
+diagnostic output to warnings, information, and hints.
 
-Beam omits Lean's silent messages, such as `Goals accomplished!`, from diagnostic streams, final
-diagnostic items or counts, `lean_todo`, and `runAt` messages. This rule is independent of
-`diagnostic_scope`: `"all"` does not reveal silent messages.
+Beam omits Lean's silent messages, such as `Goals accomplished!`, from diagnostic streams, visible
+diagnostic counts, `lean_todo`, and `runAt` messages. This rule is independent of `diagnostics`:
+`"all"` does not reveal non-blocking silent messages, while a silent save-blocking error still
+appears in `diagnostics.items` with `save_blocking: true` and counts toward
+`readiness.blocking_error_count`.
 
 For `runAt` and handle continuations, silence controls presentation rather than success. A remaining
 Lean message with error severity or a caught elaboration abort produces `success=false` and no
@@ -460,15 +461,14 @@ diagnostics. Depending on the call's progress and logging metadata, MCP projects
 as `beam.status` or throttled `notifications/progress`; [MCP.md](MCP.md#display-control-matrix)
 defines the exact combinations. `runAt` does not stream ordinary file diagnostics by default.
 
-`diagnostic_scope` is an output severity filter, not a request for a partial diagnostic state.
+`diagnostics` is an output severity filter, not a request for a partial diagnostic state.
 `diagnostics.counts` still summarizes the complete user-facing current diagnostic state.
 When a first sync on a fresh or dependency-heavy Lake workspace is slow, clients should keep a
-progress token attached. Clients that also need warning and information detail should independently
-enable diagnostic logging and/or request `diagnostic_scope: "all"` plus
-`diagnostics_in_result: true`.
+progress token attached. Clients that also need warning and information detail should pass
+`diagnostics: "all"` (and enable diagnostic logging if they also want live notifications).
 Successful `lake setup-file` status diagnostics are transient Lean observations. MCP projects them
-through live `beam.status` or tokened progress, and they usually do not appear in final
-`diagnostics_in_result` replay after Lean clears setup progress. The internal broker stream still
+through live `beam.status` or tokened progress, and Beam filters non-blocking Lake setup progress
+lines out of final `diagnostics.items`. The internal broker stream still
 carries Lean's temporary information-diagnostic envelope, which the wrapper may render on stderr.
 Until Lean exposes a first-class setup/build status signal, the separation is an MCP projection
 rather than an end-to-end typed distinction.
@@ -590,16 +590,19 @@ also includes the explicit `workspace` descriptor. The CLI keeps its `ok`/`resul
 envelope. The internal broker protocol is separate and may keep its own field names. Standard
 Lean/LSP payloads embedded in a result retain their protocol-defined shape.
 
-Known-empty collections are present as empty arrays. Optional fields are omitted when they were not
-requested or do not apply; for example, `diagnostics.items` is absent unless diagnostic replay was
-requested. CLI JSON is compact by default; `--pretty` changes whitespace only. MCP remains compact.
+Known-empty collections are present as empty arrays (`diagnostics.items` and
+`readiness.blocking_messages` are always present). Optional fields are omitted when they do not
+apply—for example, `diagnostics.omitted` appears only when a committed save receipt dropped items
+to stay under the 1 MiB response-size safety cap, and `readiness.blocking_evidence_inferred` appears
+only when `save_blocking` had to be inferred on fallback. CLI JSON is compact by default; `--pretty`
+changes whitespace only. MCP remains compact.
 The machine-facing readiness fields are:
 
 - `readiness.save_ready`
 - `readiness.reason`
 - `readiness.blocking_error_count`
-- `readiness.blocking_diagnostics`
 - `readiness.blocking_messages`
+- `readiness.blocking_evidence_inferred` (omitted unless `true`)
 
 `diagnostics.counts.*` reports user-facing Lean-published diagnostic severities. It answers "what
 did Lean report?", while readiness answers "can this synced version be checkpointed?". The backend
@@ -608,15 +611,16 @@ counts, not a separate broker-side veto. The same `readiness` object and names a
 operation result.
 
 `blocking_error_count` is intentionally not named `error_count`: it counts save-blocking evidence,
-including a blocking command message when Lean did not attach a diagnostic. It can therefore differ
-from `diagnostics.counts.error`. Warning counts are reported once, under `diagnostics.counts.warning`.
+including a silent save-blocking error or a blocking command message when Lean did not attach a
+diagnostic. It can therefore differ from `diagnostics.counts.error`. Warning counts are reported
+once, under `diagnostics.counts.warning`.
 
-Each save-blocking frontend error appears once in `blocking_diagnostics`, with its location and
-multiline diagnostic text preserving Lean's line breaks.
+Each located diagnostic appears once in `diagnostics.items` with `range`, `severity`, multiline
+`message` preserving Lean's line breaks, `save_blocking`, and `completion_blocking` (omitting
+redundant `path`, `uri`, and `version` already present on the enclosing result).
 `blocking_messages` contains command-only blockers without a corresponding frontend diagnostic,
-such as deferred compilation; it does not repeat those located errors. Identical messages at
-different source locations remain separate diagnostics. Requested `diagnostics.items` replay is
-still a separate view of the current user-facing diagnostics, not additional blocking errors.
+such as deferred compilation; it does not repeat located errors. Identical messages at different
+source locations remain separate items in `diagnostics.items`.
 
 Lean-side readiness applies the frontend artifact gate to the current synced snapshot: current
 save-blocking frontend errors and deferred compilation block save. This verdict answers whether Beam may checkpoint that
@@ -631,8 +635,11 @@ care about and compare it explicitly.
 
 - `path` and `version`: the synced document described by the result
 - `diagnostics.counts`: current user-facing diagnostic counts by severity and total
-- `diagnostics.items`, when requested: diagnostics selected by `diagnostic_scope`
-- `readiness`: the current save-readiness verdict and blocking evidence
+- `diagnostics.items`: unified same-document diagnostics selected by `diagnostics` (`"errors"` or
+  `"all"`), always retaining blockers (`save_blocking` / `completion_blocking`)
+- `diagnostics.omitted` (when `> 0`): count of items dropped from a committed save receipt to stay
+  within the response-size safety cap
+- `readiness`: the current save-readiness verdict and command-only blocking messages
 
 Successful CLI and MCP saves repeat the synced document's top-level `path` and `version`, add
 the checkpoint fields `module`, `source_hash`, `olean`, `ilean`, `c`, and `trace`, and nest the

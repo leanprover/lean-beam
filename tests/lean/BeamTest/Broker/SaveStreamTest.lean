@@ -121,11 +121,11 @@ private def checkUnsupportedSetupSyncVerdict : IO Unit := do
   try
     waitForSaveStreamBroker "unsupported setup" endpoint root broker
     let requests : Array Beam.Broker.RequestPayload := #[
-      .saveOlean { path := "SaveSmoke/B.lean", diagnosticScope? := some .all },
+      .saveOlean { path := "SaveSmoke/B.lean", diagnostics? := some .all },
       .close {
         path := "SaveSmoke/B.lean"
         saveArtifacts? := some true
-        diagnosticScope? := some .all
+        diagnostics? := some .all
       }
     ]
     for payload in requests do
@@ -176,14 +176,14 @@ def main : IO Unit := do
       payload := .saveOlean { path := "SaveSmoke/B.lean" }
     }
     let defaultPayload ← expectOk defaultResp
-    expectNoReplayDiagnosticsField "default save_olean" defaultPayload
     let defaultVersion ← IO.ofExcept <| defaultPayload.getObjValAs? Nat "version"
     if defaultVersion != 1 then
       throw <| IO.userError s!"expected default save_olean version 1, got {defaultVersion}"
     let defaultSyncVerdict ← expectSyncVerdict "default save_olean" defaultPayload defaultVersion true
-    if defaultSyncVerdict.readiness.blockingErrorCount != 0 then
+    if defaultSyncVerdict.readiness.blockingErrorCount != 0 ||
+        !defaultSyncVerdict.diagnostics.items.isEmpty then
       throw <| IO.userError
-        s!"expected default save_olean sync verdict to be clean, got {(toJson defaultSyncVerdict).compress}"
+        s!"expected default save_olean sync verdict to be clean without warning items, got {(toJson defaultSyncVerdict).compress}"
     let defaultTop := ← requireFileProgress "default save_olean" defaultResp
     if !defaultTop.done then
       throw <| IO.userError s!"expected default save_olean top-level fileProgress.done = true, got {(toJson defaultTop).compress}"
@@ -198,19 +198,19 @@ def main : IO Unit := do
     let (fullResp, fullProgress, streamedDiagnostics) ← runClientWithStream endpoint {
       payload := .saveOlean {
         path := "SaveSmoke/B.lean"
-        diagnosticScope? := some .all
+        diagnostics? := some .all
       }
     }
     let fullPayload ← expectOk fullResp
-    expectNoReplayDiagnosticsField "full save_olean" fullPayload
     let fullVersion ← IO.ofExcept <| fullPayload.getObjValAs? Nat "version"
     if fullVersion != 2 then
       throw <| IO.userError s!"expected full save_olean version 2 after a fresh edit, got {fullVersion}"
     let fullSyncVerdict ← expectSyncVerdict "full save_olean" fullPayload fullVersion true
     if fullSyncVerdict.readiness.blockingErrorCount != 0 ||
-        fullSyncVerdict.diagnostics.counts.warning == 0 then
+        fullSyncVerdict.diagnostics.counts.warning == 0 ||
+        !fullSyncVerdict.diagnostics.items.any (·.severity? == some .warning) then
       throw <| IO.userError
-        s!"expected full save_olean sync verdict to preserve warning-only verdict, got {(toJson fullSyncVerdict).compress}"
+        s!"expected full save_olean sync verdict to preserve warning-only verdict and items, got {(toJson fullSyncVerdict).compress}"
     let fullTop := ← requireFileProgress "full save_olean" fullResp
     if !fullTop.done then
       throw <| IO.userError s!"expected full save_olean top-level fileProgress.done = true, got {(toJson fullTop).compress}"
@@ -226,15 +226,17 @@ def main : IO Unit := do
     let (repeatResp, repeatProgress, repeatDiagnostics) ← runClientWithStream endpoint {
       payload := .saveOlean {
         path := "SaveSmoke/B.lean"
-        diagnosticScope? := some .all
+        diagnostics? := some .all
       }
     }
     let repeatPayload ← expectOk repeatResp
-    expectNoReplayDiagnosticsField "unchanged full save_olean" repeatPayload
     let repeatVersion ← IO.ofExcept <| repeatPayload.getObjValAs? Nat "version"
     if repeatVersion != 2 then
       throw <| IO.userError s!"expected unchanged full save_olean version 2, got {repeatVersion}"
-    discard <| expectSyncVerdict "unchanged full save_olean" repeatPayload repeatVersion true
+    let repeatSyncVerdict ← expectSyncVerdict "unchanged full save_olean" repeatPayload repeatVersion true
+    unless repeatSyncVerdict.diagnostics.items.any (·.severity? == some .warning) do
+      throw <| IO.userError
+        s!"expected unchanged full save_olean sync verdict to retain warning items, got {(toJson repeatSyncVerdict).compress}"
     let repeatTop := ← requireFileProgress "unchanged full save_olean" repeatResp
     if !repeatTop.done then
       throw <| IO.userError
@@ -255,7 +257,7 @@ def main : IO Unit := do
     let (errorResp, _errorProgress, errorDiagnostics) ← runClientWithStream endpoint {
       payload := .saveOlean {
         path := "SaveSmoke/B.lean"
-        diagnosticScope? := some .all
+        diagnostics? := some .all
       }
     }
     expectErrCode errorResp "invalidParams"
@@ -271,14 +273,14 @@ def main : IO Unit := do
     if errorSyncVerdict.readiness.blockingErrorCount == 0 then
       throw <| IO.userError
         s!"expected save_olean error sync verdict to describe document errors, got {(toJson errorSyncVerdict).compress}"
-    if errorSyncVerdict.readiness.blockingDiagnostics.isEmpty &&
+    let errorSaveBlockers := errorSyncVerdict.diagnostics.items.filter (·.saveBlocking)
+    if errorSaveBlockers.isEmpty &&
         errorSyncVerdict.readiness.blockingMessages.isEmpty then
       throw <| IO.userError
         s!"expected save_olean error sync verdict to include save-blocking evidence, got {(toJson errorSyncVerdict).compress}"
-    unless errorSyncVerdict.readiness.blockingDiagnostics.all (·.saveBlocking) &&
-        errorSyncVerdict.readiness.blockingMessages.all (·.saveBlocking) do
+    unless errorSyncVerdict.readiness.blockingMessages.all (·.saveBlocking) do
       throw <| IO.userError
-        s!"expected save_olean error sync verdict blocking evidence to be flagged saveBlocking, got {(toJson errorSyncVerdict).compress}"
+        s!"expected save_olean error sync verdict blocking messages to be flagged saveBlocking, got {(toJson errorSyncVerdict).compress}"
     unless errorDiagnostics.any (fun diagnostic =>
       diagnostic.path == "SaveSmoke/B.lean" && diagnostic.severity? == some .error) do
       throw <| IO.userError
@@ -289,11 +291,10 @@ def main : IO Unit := do
       payload := .close {
         path := "SaveSmoke/B.lean"
         saveArtifacts? := some true
-        diagnosticScope? := some .all
+        diagnostics? := some .all
       }
     }
     let closePayload ← expectOk closeResp
-    expectNoReplayDiagnosticsField "full close-save" closePayload
     let closeClosed ← IO.ofExcept <| closePayload.getObjValAs? Bool "closed"
     if !closeClosed then
       throw <| IO.userError s!"expected close-save payload to report closed = true, got {closePayload.compress}"
@@ -303,9 +304,10 @@ def main : IO Unit := do
       throw <| IO.userError s!"expected close-save saved version 4 after a fresh edit, got {closeVersion}"
     let closeSyncVerdict ← expectSyncVerdict "full close-save" savedPayload closeVersion true
     if closeSyncVerdict.readiness.blockingErrorCount != 0 ||
-        closeSyncVerdict.diagnostics.counts.warning == 0 then
+        closeSyncVerdict.diagnostics.counts.warning == 0 ||
+        !closeSyncVerdict.diagnostics.items.any (·.severity? == some .warning) then
       throw <| IO.userError
-        s!"expected full close-save sync verdict to preserve warning-only verdict, got {(toJson closeSyncVerdict).compress}"
+        s!"expected full close-save sync verdict to preserve warning-only verdict and items, got {(toJson closeSyncVerdict).compress}"
     let closeTop := ← requireFileProgress "full close-save" closeResp
     if !closeTop.done then
       throw <| IO.userError s!"expected full close-save top-level fileProgress.done = true, got {(toJson closeTop).compress}"

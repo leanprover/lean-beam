@@ -224,7 +224,7 @@ def diagnosticJson (diagnostic : Beam.Broker.StreamDiagnostic) : Json := Json.mk
   | some version => [("version", toJson version)]
   | none => [])
 
-private def blockingDiagnosticJson (diagnostic : Beam.Broker.SyncBlockingDiagnostic) : Json := Json.mkObj [
+private def syncDiagnosticJson (diagnostic : Beam.Broker.SyncDiagnostic) : Json := Json.mkObj [
   ("range", toJson diagnostic.range),
   ("severity", toJson <| diagnosticSeverityName diagnostic.severity?),
   ("message", toJson diagnostic.message),
@@ -239,20 +239,27 @@ private def blockingMessageJson (message : Beam.Broker.SyncBlockingCommandMessag
 ]
 
 private def syncResultJson (result : Beam.Broker.SyncFileResult) : Json :=
-  let diagnosticFields := match result.diagnostics.items? with
-    | some items => [("items", Json.arr <| items.map diagnosticJson)]
-    | none => []
+  let diagnosticFields :=
+    [
+      ("counts", toJson result.diagnostics.counts),
+      ("items", Json.arr <| result.diagnostics.items.map syncDiagnosticJson)
+    ] ++
+    (if result.diagnostics.omitted > 0 then [("omitted", toJson result.diagnostics.omitted)] else [])
+  let readinessFields :=
+    [
+      ("save_ready", toJson result.readiness.saveReady),
+      ("reason", toJson result.readiness.reason),
+      ("blocking_error_count", toJson result.readiness.blockingErrorCount)
+    ] ++
+    (if result.readiness.blockingEvidenceInferred then
+      [("blocking_evidence_inferred", toJson true)]
+    else []) ++
+    [("blocking_messages", Json.arr <| result.readiness.blockingMessages.map blockingMessageJson)]
   Json.mkObj [
     ("path", toJson result.path),
     ("version", toJson result.version),
-    ("diagnostics", Json.mkObj <| [("counts", toJson result.diagnostics.counts)] ++ diagnosticFields),
-    ("readiness", Json.mkObj [
-      ("save_ready", toJson result.readiness.saveReady),
-      ("reason", toJson result.readiness.reason),
-      ("blocking_error_count", toJson result.readiness.blockingErrorCount),
-      ("blocking_diagnostics", Json.arr <| result.readiness.blockingDiagnostics.map blockingDiagnosticJson),
-      ("blocking_messages", Json.arr <| result.readiness.blockingMessages.map blockingMessageJson)
-    ])
+    ("diagnostics", Json.mkObj diagnosticFields),
+    ("readiness", Json.mkObj readinessFields)
   ]
 
 private def saveResultJson (result : Beam.Broker.SaveOleanResult) : Json := Json.mkObj <|
@@ -414,14 +421,14 @@ private def projectStaleSyncData (data : Json) : Except String Json := do
       ("module", toJson moduleName), ("path", toJson path), ("needs_save", toJson needsSave)
     ]
   let saveDeps ← data.getObjValAs? (Array String) "saveDeps"
-  let diagnostics ← data.getObjValAs? (Array Beam.Broker.SyncBlockingDiagnostic)
+  let diagnostics ← data.getObjValAs? (Array Beam.Broker.SyncDiagnostic)
     "completionBlockingDiagnostics"
   let recoveryPlan ← data.getObjValAs? (Array String) "recoveryPlan"
   pure <| Json.mkObj [
     ("target_path", toJson targetPath),
     ("stale_direct_deps", Json.arr hints),
     ("save_deps", toJson saveDeps),
-    ("completion_blocking_diagnostics", Json.arr <| diagnostics.map blockingDiagnosticJson),
+    ("completion_blocking_diagnostics", Json.arr <| diagnostics.map syncDiagnosticJson),
     ("recovery_plan", toJson recoveryPlan)
   ]
 

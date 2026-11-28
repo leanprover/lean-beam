@@ -50,8 +50,8 @@ termination checking. Confirm with a real edit and `sync`; see
 | `omega` on a goal it solves | `success: true`, empty goals | The tactic closed the selected goals; independent confirmation is still separate. |
 
 Saved source containing `sorry` can also sync with checkpoint readiness true and a warning count.
-Readiness does not reject every admission. For MCP, `diagnostic_scope: "all"` with
-`diagnostics_in_result: true` on `lean_sync` requests warning details in the result; it does not
+Readiness does not reject every admission. Passing `diagnostics: "all"` on MCP `lean_sync` (or
+`--diagnostics all` on the CLI) returns warning details in `diagnostics.items`; it does not
 change readiness or the proof. These checks belong to interpreting development feedback, without
 running an external checker after every speculative attempt.
 

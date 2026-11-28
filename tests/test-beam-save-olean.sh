@@ -694,7 +694,7 @@ assert "projection_error" not in data and "original_data" not in data, data
 expected = {key: value for key, value in normal.items() if key not in {"document_progress", "workspace"}}
 assert data["sync"] == expected, (data["sync"], expected)
 readiness = data["sync"]["readiness"]
-for old in ["saveReady", "blockingErrorCount", "blockingDiagnostics", "blockingMessages"]:
+for old in ["saveReady", "blockingErrorCount", "blockingDiagnostics", "blocking_diagnostics", "blockingMessages"]:
     assert old not in readiness, readiness
 assert "save_ready" in readiness, readiness
 PYRECEIPT

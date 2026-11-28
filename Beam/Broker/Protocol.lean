@@ -225,11 +225,10 @@ structure RequestPosition extends RequestVersionedFile where
   character : Nat
 
 structure SyncFileRequest extends RequestFile where
-  diagnosticScope? : Option DiagnosticScope := none
-  diagnosticsInResult? : Option Bool := none
+  diagnostics? : Option DiagnosticScope := none
 
 structure CloseRequest extends RequestFile where
-  diagnosticScope? : Option DiagnosticScope := none
+  diagnostics? : Option DiagnosticScope := none
   saveArtifacts? : Option Bool := none
 
 structure RunAtRequest extends RequestPosition where
@@ -247,7 +246,7 @@ structure CodeActionResolveRequest extends RequestVersionedFile where
   codeAction : Lsp.CodeAction
 
 structure SaveOleanRequest extends RequestFile where
-  diagnosticScope? : Option DiagnosticScope := none
+  diagnostics? : Option DiagnosticScope := none
 
 structure GoalsRequest extends RequestPosition where
   mode? : Option GoalMode := none
@@ -421,8 +420,8 @@ private def Op.requestFields (op : Op) : Array String :=
   | .cancel => #["cancelRequestId"]
   | .updateFile => #["path"]
   | .syncFile | .refreshFile =>
-      #["path", "diagnosticScope", "diagnosticsInResult"]
-  | .close => #["path", "diagnosticScope", "saveArtifacts"]
+      #["path", "diagnostics"]
+  | .close => #["path", "diagnostics", "saveArtifacts"]
   | .runAt =>
       #["path", "version", "line", "character", "text", "storeHandle", "profile"]
   | .hover | .signatureHelp | .definition =>
@@ -432,7 +431,7 @@ private def Op.requestFields (op : Op) : Array String :=
   | .documentSymbols => #["path", "version"]
   | .workspaceSymbols => #["query"]
   | .codeActionResolve => #["path", "version", "codeAction"]
-  | .saveOlean => #["path", "diagnosticScope"]
+  | .saveOlean => #["path", "diagnostics"]
   | .goals => #["path", "version", "line", "character", "mode"]
   | .todo =>
       #["path", "version", "range", "kinds"]
@@ -468,11 +467,10 @@ private def RequestPayload.jsonFields : RequestPayload → List (String × Json)
   | .updateFile request => request.jsonFields
   | .syncFile request | .refreshFile request =>
       request.toRequestFile.jsonFields ++
-      optionalJsonField "diagnosticScope" request.diagnosticScope? ++
-      optionalJsonField "diagnosticsInResult" request.diagnosticsInResult?
+      optionalJsonField "diagnostics" request.diagnostics?
   | .close request =>
       request.toRequestFile.jsonFields ++
-      optionalJsonField "diagnosticScope" request.diagnosticScope? ++
+      optionalJsonField "diagnostics" request.diagnostics? ++
       optionalJsonField "saveArtifacts" request.saveArtifacts?
   | .runAt request =>
       request.toRequestPosition.jsonFields ++
@@ -491,7 +489,7 @@ private def RequestPayload.jsonFields : RequestPayload → List (String × Json)
       request.toRequestVersionedFile.jsonFields ++ [("codeAction", toJson request.codeAction)]
   | .saveOlean request =>
       request.toRequestFile.jsonFields ++
-      optionalJsonField "diagnosticScope" request.diagnosticScope?
+      optionalJsonField "diagnostics" request.diagnostics?
   | .goals request =>
       request.toRequestPosition.jsonFields ++
       optionalJsonField "mode" request.mode?
@@ -590,15 +588,14 @@ instance : FromJson Request where
           let target ← decodeRequestFile j
           let request : SyncFileRequest := {
             toRequestFile := target
-            diagnosticScope? := ← optionalField? (α := DiagnosticScope) j "diagnosticScope"
-            diagnosticsInResult? := ← optionalField? (α := Bool) j "diagnosticsInResult"
+            diagnostics? := ← optionalField? (α := DiagnosticScope) j "diagnostics"
           }
           pure <| if op == .syncFile then .syncFile request else .refreshFile request
       | .close => do
           let target ← decodeRequestFile j
           pure <| .close {
             toRequestFile := target
-            diagnosticScope? := ← optionalField? (α := DiagnosticScope) j "diagnosticScope"
+            diagnostics? := ← optionalField? (α := DiagnosticScope) j "diagnostics"
             saveArtifacts? := ← optionalField? (α := Bool) j "saveArtifacts"
           }
       | .runAt => do
@@ -636,7 +633,7 @@ instance : FromJson Request where
           let target ← decodeRequestFile j
           pure <| .saveOlean {
             toRequestFile := target
-            diagnosticScope? := ← optionalField? (α := DiagnosticScope) j "diagnosticScope"
+            diagnostics? := ← optionalField? (α := DiagnosticScope) j "diagnostics"
           }
       | .goals => do
           let target ← decodeRequestPosition j
@@ -768,17 +765,18 @@ instance : FromJson SyncDiagnosticCounts where
       unknown
     }
 
-structure SyncBlockingDiagnostic where
+/-- Same-document diagnostic entry used in `diagnostics.items` and completion-blocker payloads. -/
+structure SyncDiagnostic where
   range : Lsp.Range
-  severity? : Option Lsp.DiagnosticSeverity := some .error
+  severity? : Option Lsp.DiagnosticSeverity := none
   message : String
   saveBlocking : Bool := false
   completionBlocking : Bool := false
   deriving Inhabited, ToJson, BEq, Repr
 
-instance : FromJson SyncBlockingDiagnostic where
+instance : FromJson SyncDiagnostic where
   fromJson? json := do
-    requireOnlyJsonFields "sync blocking diagnostic"
+    requireOnlyJsonFields "sync diagnostic"
       #["range", "severity", "message", "saveBlocking", "completionBlocking"] json
     let range ← json.getObjValAs? Lsp.Range "range"
     let severity? ← optionalField? (α := Lsp.DiagnosticSeverity) json "severity"
@@ -817,27 +815,41 @@ structure SyncResultReadiness where
   reason : String := "ok"
   /-- Number of save-blocking errors, including command messages that have no diagnostic. -/
   blockingErrorCount : Nat := 0
-  blockingDiagnostics : Array SyncBlockingDiagnostic := #[]
+  /-- True only when Lean denied readiness without identifying specific blockers and Beam inferred
+  fallback evidence from error diagnostics. -/
+  blockingEvidenceInferred : Bool := false
   blockingMessages : Array SyncBlockingCommandMessage := #[]
-  deriving Inhabited, ToJson, BEq, Repr
+  deriving Inhabited, BEq, Repr
+
+instance : ToJson SyncResultReadiness where
+  toJson readiness :=
+    Json.mkObj <|
+      [
+        ("saveReady", toJson readiness.saveReady),
+        ("reason", toJson readiness.reason),
+        ("blockingErrorCount", toJson readiness.blockingErrorCount)
+      ] ++
+      (if readiness.blockingEvidenceInferred then
+        [("blockingEvidenceInferred", toJson true)]
+      else []) ++
+      [("blockingMessages", toJson readiness.blockingMessages)]
 
 instance : FromJson SyncResultReadiness where
   fromJson? json := do
     requireOnlyJsonFields "sync readiness"
-      #["saveReady", "reason", "blockingErrorCount", "blockingDiagnostics", "blockingMessages"]
+      #["saveReady", "reason", "blockingErrorCount", "blockingEvidenceInferred", "blockingMessages"]
       json
     let saveReady ← json.getObjValAs? Bool "saveReady"
     let reason ← json.getObjValAs? String "reason"
     let blockingErrorCount ← json.getObjValAs? Nat "blockingErrorCount"
-    let blockingDiagnostics ←
-      json.getObjValAs? (Array SyncBlockingDiagnostic) "blockingDiagnostics"
+    let blockingEvidenceInferred? ← optionalField? (α := Bool) json "blockingEvidenceInferred"
     let blockingMessages ←
       json.getObjValAs? (Array SyncBlockingCommandMessage) "blockingMessages"
     pure {
       saveReady
       reason
       blockingErrorCount
-      blockingDiagnostics
+      blockingEvidenceInferred := blockingEvidenceInferred?.getD false
       blockingMessages
     }
 
@@ -880,23 +892,28 @@ instance : FromJson StreamDiagnostic where
 
 structure SyncResultDiagnostics where
   counts : SyncDiagnosticCounts := {}
-  items? : Option (Array StreamDiagnostic) := none
-  deriving Inhabited
+  items : Array SyncDiagnostic := #[]
+  /-- Count of selected diagnostics omitted to keep a committed save/close-save receipt within
+  hard transport/MCP output limits. -/
+  omitted : Nat := 0
+  deriving Inhabited, BEq, Repr
 
 instance : ToJson SyncResultDiagnostics where
   toJson diagnostics :=
     Json.mkObj <|
-      [("counts", toJson diagnostics.counts)] ++
-      match diagnostics.items? with
-      | some items => [("items", toJson items)]
-      | none => []
+      [
+        ("counts", toJson diagnostics.counts),
+        ("items", toJson diagnostics.items)
+      ] ++
+      (if diagnostics.omitted > 0 then [("omitted", toJson diagnostics.omitted)] else [])
 
 instance : FromJson SyncResultDiagnostics where
   fromJson? json := do
-    requireOnlyJsonFields "sync diagnostics" #["counts", "items"] json
+    requireOnlyJsonFields "sync diagnostics" #["counts", "items", "omitted"] json
     let counts ← json.getObjValAs? SyncDiagnosticCounts "counts"
-    let items? ← optionalField? (α := Array StreamDiagnostic) json "items"
-    pure { counts, items? }
+    let items ← json.getObjValAs? (Array SyncDiagnostic) "items"
+    let omitted? ← optionalField? (α := Nat) json "omitted"
+    pure { counts, items, omitted := omitted?.getD 0 }
 
 structure SyncFileResult where
   path : String

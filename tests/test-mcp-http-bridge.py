@@ -422,7 +422,7 @@ def main():
                         "name": "lean_sync",
                         "arguments": {
                             "path": "SaveSmoke/B.lean",
-                            "diagnostic_scope": "all",
+                            "diagnostics": "all",
                             "workspace": workspace,
                         },
                     },
@@ -431,11 +431,14 @@ def main():
             ))
             warning_structured = warning_sync.get("structuredContent")
             warning_readiness = warning_structured.get("readiness", {}) if isinstance(warning_structured, dict) else {}
+            warning_items = warning_structured.get("diagnostics", {}).get("items", []) if isinstance(warning_structured, dict) else []
             require(
                 isinstance(warning_structured, dict)
                 and "saveReady" not in warning_structured
-                and warning_readiness.get("save_ready") is True,
-                f"warning-only sync should return the response after diagnostic notifications: {warning_sync}",
+                and "blocking_diagnostics" not in warning_readiness
+                and warning_readiness.get("save_ready") is True
+                and any(isinstance(item, dict) and item.get("severity") == "warning" for item in warning_items),
+                f"warning-only sync should return the response with warning items: {warning_sync}",
             )
 
         except Exception as err:

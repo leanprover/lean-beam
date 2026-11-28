@@ -183,19 +183,10 @@ private def goalsModeField : String × Json :=
   ("mode", Beam.JsonSchema.enumString "Inspect goals before or after the position."
     #["before", "after"])
 
-private def syncDiagnosticScopeField : String × Json :=
-  ("diagnostic_scope", Beam.JsonSchema.enumString
-    "Diagnostic severities for logs/replay: errors (default) or all."
+private def diagnosticsField : String × Json :=
+  ("diagnostics", Beam.JsonSchema.enumString
+    "Diagnostics to return in diagnostics.items and live logs: errors (default, includes all save blockers) or all (adds warnings/info/hints)."
     #["errors", "all"])
-
-private def saveDiagnosticScopeField : String × Json :=
-  ("diagnostic_scope", Beam.JsonSchema.enumString
-    "Diagnostic severities for live logs: errors (default) or all."
-    #["errors", "all"])
-
-private def diagnosticsInResultField : String × Json :=
-  ("diagnostics_in_result", Beam.JsonSchema.bool
-    "Replay selected diagnostics in diagnostics.items (default false). Leave false while fixing save-blocking errors (already in readiness.blocking_diagnostics); set true for editor-only errors, plus diagnostic_scope \"all\" for warnings/info.")
 
 private def codeActionField : String × Json :=
   ("code_action", Beam.JsonSchema.object
@@ -242,10 +233,8 @@ def Operation.inputSchema : Operation → Json
       inputObject [pathField, releaseHandleField] #["path", "handle"]
   | .update =>
       inputObject [pathField] #["path"]
-  | .sync | .refresh =>
-      inputObject [pathField, syncDiagnosticScopeField, diagnosticsInResultField] #["path"]
-  | .save | .closeSave =>
-      inputObject [pathField, saveDiagnosticScopeField] #["path"]
+  | .sync | .refresh | .save | .closeSave =>
+      inputObject [pathField, diagnosticsField] #["path"]
   | .close =>
       inputObject [("path", string "Document path to close, including a deleted source.")] #["path"]
 
@@ -539,48 +528,43 @@ instance : FromJson PathInput where
       path := ← inputField j "path" "string expected"
     }
 
-/-- Input for sync/refresh operations with optional diagnostic scope and final replay control. -/
+/-- Input for sync/refresh operations with optional diagnostic selection. -/
 structure SyncInput where
   path : String
-  diagnosticScope? : Option Beam.Broker.DiagnosticScope := none
-  diagnosticsInResult? : Option Bool := none
+  diagnostics? : Option Beam.Broker.DiagnosticScope := none
 
 instance : ToJson SyncInput where
   toJson input :=
     Json.mkObj <|
       [("path", toJson input.path)] ++
-      (match input.diagnosticScope? with
-      | some diagnosticScope => [("diagnostic_scope", toJson diagnosticScope)]
-      | none => []) ++
-      (match input.diagnosticsInResult? with
-      | some diagnosticsInResult => [("diagnostics_in_result", toJson diagnosticsInResult)]
-      | none => [])
+      match input.diagnostics? with
+      | some diagnostics => [("diagnostics", toJson diagnostics)]
+      | none => []
 
 instance : FromJson SyncInput where
   fromJson? j := do
     let path ← inputField (α := String) j "path" "string expected"
-    let diagnosticScope? ← optionalField? (α := Beam.Broker.DiagnosticScope) j "diagnostic_scope"
-    let diagnosticsInResult? ← optionalField? (α := Bool) j "diagnostics_in_result"
-    pure { path, diagnosticScope?, diagnosticsInResult? }
+    let diagnostics? ← optionalField? (α := Beam.Broker.DiagnosticScope) j "diagnostics"
+    pure { path, diagnostics? }
 
-/-- Input for save/close-save operations with optional live diagnostic scope. -/
+/-- Input for save/close-save operations with optional diagnostic selection. -/
 structure SaveInput where
   path : String
-  diagnosticScope? : Option Beam.Broker.DiagnosticScope := none
+  diagnostics? : Option Beam.Broker.DiagnosticScope := none
 
 instance : ToJson SaveInput where
   toJson input :=
     Json.mkObj <|
       [("path", toJson input.path)] ++
-      match input.diagnosticScope? with
-      | some diagnosticScope => [("diagnostic_scope", toJson diagnosticScope)]
+      match input.diagnostics? with
+      | some diagnostics => [("diagnostics", toJson diagnostics)]
       | none => []
 
 instance : FromJson SaveInput where
   fromJson? j := do
     let path ← inputField (α := String) j "path" "string expected"
-    let diagnosticScope? ← optionalField? (α := Beam.Broker.DiagnosticScope) j "diagnostic_scope"
-    pure { path, diagnosticScope? }
+    let diagnostics? ← optionalField? (α := Beam.Broker.DiagnosticScope) j "diagnostics"
+    pure { path, diagnostics? }
 
 def RunAtInput.toBrokerRequest
     (input : RunAtInput)
@@ -718,23 +702,21 @@ def PathInput.toUpdateBrokerRequest (input : PathInput) : Beam.Broker.Request :=
 def SyncInput.toSyncBrokerRequest (input : SyncInput) : Beam.Broker.Request := {
   payload := .syncFile {
     path := input.path
-    diagnosticScope? := input.diagnosticScope?
-    diagnosticsInResult? := input.diagnosticsInResult?
+    diagnostics? := input.diagnostics?
   }
 }
 
 def SyncInput.toRefreshBrokerRequest (input : SyncInput) : Beam.Broker.Request := {
   payload := .refreshFile {
     path := input.path
-    diagnosticScope? := input.diagnosticScope?
-    diagnosticsInResult? := input.diagnosticsInResult?
+    diagnostics? := input.diagnostics?
   }
 }
 
 def SaveInput.toSaveBrokerRequest (input : SaveInput) : Beam.Broker.Request := {
   payload := .saveOlean {
     path := input.path
-    diagnosticScope? := input.diagnosticScope?
+    diagnostics? := input.diagnostics?
   }
 }
 
@@ -742,7 +724,7 @@ def SaveInput.toCloseSaveBrokerRequest (input : SaveInput) : Beam.Broker.Request
   payload := .close {
     path := input.path
     saveArtifacts? := some true
-    diagnosticScope? := input.diagnosticScope?
+    diagnostics? := input.diagnostics?
   }
 }
 

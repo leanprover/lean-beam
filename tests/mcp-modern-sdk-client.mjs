@@ -156,7 +156,7 @@ try {
         arguments: {
           workspace: { root },
           path: "SdkSilentWarning.lean",
-          diagnostic_scope: "all",
+          diagnostics: "all",
         },
       }),
       "silent warning lean_sync",
@@ -172,7 +172,7 @@ try {
         arguments: {
           workspace: { root },
           path: "SdkLoggedWarning.lean",
-          diagnostic_scope: "all",
+          diagnostics: "all",
         },
         _meta: {
           "io.modelcontextprotocol/logLevel": "warning",

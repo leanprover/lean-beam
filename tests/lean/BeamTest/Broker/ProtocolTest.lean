@@ -242,7 +242,6 @@ private def syncReadinessJson (saveReady : Bool := true) : Json :=
     ("saveReady", toJson saveReady),
     ("reason", toJson "ok"),
     ("blockingErrorCount", toJson (0 : Nat)),
-    ("blockingDiagnostics", toJson (#[] : Array SyncBlockingDiagnostic)),
     ("blockingMessages", toJson (#[] : Array SyncBlockingCommandMessage))
   ]
 
@@ -250,7 +249,10 @@ private def syncFileResultJson (version : Nat) (readiness : Json) : Json :=
   Json.mkObj [
     ("path", toJson "Demo.lean"),
     ("version", toJson version),
-    ("diagnostics", Json.mkObj [("counts", syncDiagnosticCountsJson)]),
+    ("diagnostics", Json.mkObj [
+      ("counts", syncDiagnosticCountsJson),
+      ("items", toJson (#[] : Array SyncDiagnostic))
+    ]),
     ("readiness", readiness)
   ]
 
@@ -486,13 +488,13 @@ private def checkOrderedJsonPretty : IO Unit := do
     "        \"hint\": 0,",
     "        \"unknown\": 0,",
     "        \"total\": 0",
-    "      }",
+    "      },",
+    "      \"items\": []",
     "    },",
     "    \"readiness\": {",
     "      \"saveReady\": true,",
     "      \"reason\": \"ok\",",
     "      \"blockingErrorCount\": 0,",
-    "      \"blockingDiagnostics\": [],",
     "      \"blockingMessages\": []",
     "    }",
     "  },",
@@ -546,11 +548,13 @@ private def checkSyncFileResultDecode : IO Unit := do
   let incompleteReadiness := Json.mkObj [
     ("reason", toJson "ok"),
     ("blockingErrorCount", toJson (0 : Nat)),
-    ("blockingDiagnostics", toJson (#[] : Array SyncBlockingDiagnostic)),
     ("blockingMessages", toJson (#[] : Array SyncBlockingCommandMessage))
   ]
   expectDecodeFailure SyncFileResult "sync result missing saveReady" <|
     syncFileResultJson 7 incompleteReadiness
+  let retiredReadiness := (syncReadinessJson true).setObjVal! "blockingDiagnostics" (Json.arr #[])
+  expectDecodeFailure SyncFileResult "sync result with retired blockingDiagnostics" <|
+    syncFileResultJson 7 retiredReadiness
 
 private def checkFailureResponseConversions : IO Unit := do
   for code in BrokerFailureCode.all do
@@ -684,7 +688,7 @@ private def checkReadinessBoundary : IO Unit := do
   let completionBlocking ← requireObjVal
     "readiness incomplete response data" "completionBlockingDiagnostics" data
   let completionBlockingItems ← expectOk "readiness completion-blocking diagnostics decode"
-    (fromJson? (α := Array SyncBlockingDiagnostic) completionBlocking)
+    (fromJson? (α := Array SyncDiagnostic) completionBlocking)
   require "readiness incomplete response should flag completion-blocking diagnostics"
     (completionBlockingItems.any (fun diagnostic =>
       diagnostic.completionBlocking &&
@@ -1096,7 +1100,7 @@ private def checkWorkspaceRoutingFields : IO Unit := do
         require s!"{label} error should identify '{field}'"
           (err.contains field)
 
-  for obsoleteField in #["fullDiagnostics", "includeDiagnostics"] do
+  for obsoleteField in #["fullDiagnostics", "includeDiagnostics", "diagnosticScope", "diagnosticsInResult"] do
     let json := Json.mkObj [
       ("op", toJson "sync_file"),
       ("workspaceId", toJson "fixture"),
@@ -1113,11 +1117,11 @@ private def checkWorkspaceRoutingFields : IO Unit := do
       ("op", toJson "sync_file"),
       ("workspaceId", toJson "fixture"),
       ("path", toJson "Demo.lean"),
-      ("diagnosticScope", toJson true)
+      ("diagnostics", toJson true)
     ] with
-  | .ok _ => throw <| IO.userError "broker accepted boolean diagnosticScope"
+  | .ok _ => throw <| IO.userError "broker accepted boolean diagnostics"
   | .error err =>
-      require "invalid diagnosticScope error should name the enum values"
+      require "invalid diagnostics error should name the enum values"
         (err.contains "errors" && err.contains "all")
 
   match fromJson? (α := Request) <| Json.mkObj [

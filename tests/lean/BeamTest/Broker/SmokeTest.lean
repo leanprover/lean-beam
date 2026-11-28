@@ -201,14 +201,14 @@ private def runErrorOnlySyncSmoke
   if errorRes.readiness.blockingErrorCount == 0 then
     throw <| IO.userError
       s!"expected error-only sync_file blockingErrorCount > 0, got {(toJson errorRes).compress}"
-  if errorRes.readiness.blockingDiagnostics.isEmpty &&
+  let errorSaveBlockers := errorRes.diagnostics.items.filter (·.saveBlocking)
+  if errorSaveBlockers.isEmpty &&
       errorRes.readiness.blockingMessages.isEmpty then
     throw <| IO.userError
       s!"expected error-only sync_file to include save-blocking evidence, got {(toJson errorRes).compress}"
-  unless errorRes.readiness.blockingDiagnostics.all (·.saveBlocking) &&
-      errorRes.readiness.blockingMessages.all (·.saveBlocking) do
+  unless errorRes.readiness.blockingMessages.all (·.saveBlocking) do
     throw <| IO.userError
-      s!"expected error-only sync_file blocking evidence to be flagged saveBlocking, got {(toJson errorRes).compress}"
+      s!"expected error-only sync_file blocking messages to be flagged saveBlocking, got {(toJson errorRes).compress}"
   if errorRes.readiness.reason != "documentErrors" then
     throw <| IO.userError
       s!"expected error-only sync_file readiness reason = documentErrors, got {(toJson errorRes).compress}"
@@ -249,7 +249,7 @@ private def runInteractiveOnlyDiagnosticSmoke
   if res.readiness.blockingErrorCount == 0 then
     throw <| IO.userError
       s!"expected interactive-only diagnostic readiness to be blocked, got {(toJson res).compress}"
-  if res.readiness.blockingDiagnostics.isEmpty ||
+  if !(res.diagnostics.items.any (·.saveBlocking)) ||
       !res.readiness.blockingMessages.isEmpty then
     throw <| IO.userError
       s!"expected interactive-only diagnostic result to include located evidence without command-message copies, got {(toJson res).compress}"
@@ -386,7 +386,7 @@ private def runReportedOnlyDiagnosticSmoke
   if res.readiness.blockingErrorCount != 0 || !res.readiness.saveReady then
     throw <| IO.userError
       s!"expected reported-only diagnostic readiness to stay clean, got {(toJson res).compress}"
-  unless res.readiness.blockingDiagnostics.isEmpty &&
+  unless !(res.diagnostics.items.any (·.saveBlocking)) &&
       res.readiness.blockingMessages.isEmpty do
     throw <| IO.userError
       s!"expected reported-only diagnostic result to omit blocking evidence, got {(toJson res).compress}"

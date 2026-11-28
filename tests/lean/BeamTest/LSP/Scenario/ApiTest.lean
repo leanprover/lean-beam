@@ -68,7 +68,7 @@ private def checkDependentProbeAssembly : ScenarioM Unit := do
   if readiness.saveReady then
     throw <| IO.userError
       s!"dependent probe assembly: expected committed document to have errors, got {(toJson readiness).compress}"
-  if readiness.blockingDiagnostics.isEmpty && readiness.blockingCommandMessages.isEmpty then
+  if !readiness.diagnostics.any (·.saveBlocking) && readiness.blockingCommandMessages.isEmpty then
     throw <| IO.userError
       s!"dependent probe assembly: expected save-blocking evidence, got {(toJson readiness).compress}"
 

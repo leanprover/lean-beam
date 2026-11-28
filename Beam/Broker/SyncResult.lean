@@ -14,28 +14,86 @@ open Lean.Lsp
 
 namespace Beam.Broker
 
-private def diagnosticCounts (diagnostics : Array Diagnostic) : SyncDiagnosticCounts :=
-  diagnostics.foldl (init := {}) fun counts diagnostic =>
-    match effectiveSyncDiagnosticSeverity diagnostic with
-    | some .error => { counts with error := counts.error + 1 }
-    | some .warning => { counts with warning := counts.warning + 1 }
-    | some .information => { counts with information := counts.information + 1 }
-    | some .hint => { counts with hint := counts.hint + 1 }
-    | none => { counts with unknown := counts.unknown + 1 }
+/-- Hard-limit safety cap for `diagnostics.items` inside committed `save` / `close_save` receipts
+so warning-heavy `diagnostics: "all"` receipts cannot exceed broker (16 MiB) or MCP (8 MiB,
+dual-encoded) output limits and replace a committed disk save with bare `outputLimit`. -/
+def saveReceiptMaxDiagnosticBytes : Nat :=
+  1024 * 1024
+
+private def visibleDiagnosticCounts (diagnostics : Array SyncReadinessDiagnostic) : SyncDiagnosticCounts :=
+  diagnostics.foldl (init := {}) fun counts entry =>
+    if entry.silent then
+      counts
+    else
+      match entry.diagnostic.severity? with
+      | some .error => { counts with error := counts.error + 1 }
+      | some .warning => { counts with warning := counts.warning + 1 }
+      | some .information => { counts with information := counts.information + 1 }
+      | some .hint => { counts with hint := counts.hint + 1 }
+      | none => { counts with unknown := counts.unknown + 1 }
+
+/-- Select unified diagnostics for `diagnostics.items`, excluding Lake setup-file progress lines
+from final results while retaining every blocker (including silent save-blocking errors). -/
+private def selectSyncDiagnosticItems
+    (scope : DiagnosticScope)
+    (diagnostics : Array SyncReadinessDiagnostic) : Array SyncDiagnostic :=
+  diagnostics.filterMap fun entry =>
+    let diag := entry.diagnostic
+    if diag.saveBlocking || diag.completionBlocking then
+      some diag
+    else if entry.silent || isLakeSetupFileProgressSyncDiagnostic diag then
+      none
+    else if scope == .all || diag.severity? == some .error then
+      some diag
+    else
+      none
+
+private def syncDiagnosticPriority (diag : SyncDiagnostic) : Nat :=
+  if diag.completionBlocking || diag.saveBlocking then 0
+  else if diag.severity? == some .error then 1
+  else 2
+
+private def applyMaxDiagnosticBytes
+    (maxBytes? : Option Nat)
+    (items : Array SyncDiagnostic) : Array SyncDiagnostic × Nat :=
+  match maxBytes? with
+  | none => (items, 0)
+  | some maxBytes => Id.run do
+      let mut totalBytes := 2
+      for item in items do
+        totalBytes := totalBytes + (toJson item).compress.utf8ByteSize + 1
+      if totalBytes <= maxBytes then
+        return (items, 0)
+      -- Prioritize blockers, then errors, then remaining severities while preserving source order.
+      let mut indexed : Array (Nat × SyncDiagnostic) := #[]
+      for i in [:items.size] do
+        indexed := indexed.push (i, items[i]!)
+      let prioritized := indexed.qsort fun (i, a) (j, b) =>
+        let pa := syncDiagnosticPriority a
+        let pb := syncDiagnosticPriority b
+        if pa != pb then pa < pb else i < j
+      let mut keptIndexed : Array (Nat × SyncDiagnostic) := #[]
+      let mut usedBytes := 2
+      for (idx, item) in prioritized do
+        let itemBytes := (toJson item).compress.utf8ByteSize + 1
+        if usedBytes + itemBytes <= maxBytes then
+          keptIndexed := keptIndexed.push (idx, item)
+          usedBytes := usedBytes + itemBytes
+      let kept := (keptIndexed.qsort fun (i, _) (j, _) => i < j).map (·.2)
+      return (kept, items.size - kept.size)
 
 /--
 Compute `blockingErrorCount` from save-blocking evidence, falling back to diagnostic errors only
 when a non-ready verdict did not provide evidence.
 -/
 private def blockingErrorCount
-    (diagnostics : Array Diagnostic)
     (readiness : SyncSaveReadiness) : Nat :=
   if readiness.saveReady then
     0
   else
     let diagnosticCount :=
-      readiness.blockingDiagnostics.foldl (init := 0) fun count diagnostic =>
-        if diagnostic.saveBlocking then count + 1 else count
+      readiness.diagnostics.foldl (init := 0) fun count entry =>
+        if entry.diagnostic.saveBlocking then count + 1 else count
     let commandCount :=
       readiness.blockingCommandMessages.foldl (init := 0) fun count message =>
         if message.saveBlocking then count + 1 else count
@@ -44,35 +102,36 @@ private def blockingErrorCount
     else if commandCount > 0 then
       commandCount
     else
-      syncErrorCount diagnostics
+      syncErrorCount readiness.currentDiagnostics
 
 def syncResultReadiness
-    (diagnostics : Array Diagnostic)
     (readiness : SyncSaveReadiness) : SyncResultReadiness :=
   {
     saveReady := readiness.saveReady
     reason := readiness.saveReadyReason
-    blockingErrorCount := blockingErrorCount diagnostics readiness
-    blockingDiagnostics := readiness.blockingDiagnostics
+    blockingErrorCount := blockingErrorCount readiness
+    blockingEvidenceInferred := readiness.blockingEvidenceInferred
     blockingMessages := readiness.blockingCommandMessages
   }
 
 def mkSyncFileResult
     (path : String)
     (version : Nat)
-    (diagnostics : Array Diagnostic)
+    (diagnosticsScope : DiagnosticScope := .errors)
     (readiness : SyncSaveReadiness)
-    (items? : Option (Array StreamDiagnostic) := none) : SyncFileResult :=
-  let diagnostics := Beam.LSP.Lib.userVisibleDiagnostics diagnostics
-  let readiness := normalizeSyncSaveReadiness diagnostics readiness
+    (maxItemsBytes? : Option Nat := none) : SyncFileResult :=
+  let readiness := normalizeSyncSaveReadiness readiness
+  let selected := selectSyncDiagnosticItems diagnosticsScope readiness.diagnostics
+  let (items, omitted) := applyMaxDiagnosticBytes maxItemsBytes? selected
   {
     path
     version
     diagnostics := {
-      counts := diagnosticCounts diagnostics
-      items?
+      counts := visibleDiagnosticCounts readiness.diagnostics
+      items
+      omitted
     }
-    readiness := syncResultReadiness diagnostics readiness
+    readiness := syncResultReadiness readiness
   }
 
 end Beam.Broker

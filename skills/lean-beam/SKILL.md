@@ -26,15 +26,15 @@ lean-beam --root ROOT stop       # closes docs and stops owner
 Beam only reads saved `.lean` files and never edits them.
 
 1. Edit and save the `.lean` file with your own tools.
-2. Sync to update the mirror, wait for diagnostics, and get `version`, `save_ready`, and
-   `blocking_diagnostics`:
+2. Sync to update the mirror, wait for diagnostics, and get `version`, `readiness.save_ready`,
+   and `diagnostics.items`:
    ```bash
-   lean-beam sync Foo.lean                        # add +all-diagnostics for warnings
+   lean-beam sync Foo.lean                        # add --diagnostics all for warnings/info
    lean-beam run-at Foo.lean VERSION 10 2 "omega" # or --stdin / --text-file / --profile
    lean-beam save MyPkg/Sub/Module.lean           # optional zero-build checkpoint (one module)
    ```
-   (MCP: leave `diagnostics_in_result` unset while fixing save-blocking errors; set `true` for
-   editor-only errors, plus `diagnostic_scope: "all"` for warnings/info.)
+   (MCP: `lean_sync`/`lean_refresh`/`lean_save`/`lean_close_save` return errors and blockers in
+   `diagnostics.items` by default; pass `diagnostics: "all"` for warnings/info/hints.)
 3. Always pass the `version` returned by the latest `sync`, `update`, or `refresh` — never guess a
    version. Use `update` only to grab a version without waiting for diagnostics. Across files:
    `save` the dependency, then `refresh` its importers in dependency order (`save` alone neither

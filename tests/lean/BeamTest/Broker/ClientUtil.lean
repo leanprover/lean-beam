@@ -121,16 +121,6 @@ def requireUpdateFileResult
   | .ok result => pure result
   | .error err => throw <| IO.userError s!"{label}: failed to decode update result: {err}"
 
-def expectNoReplayDiagnosticsField (label : String) (payload : Json) : IO Unit := do
-  match payload.getObjVal? "diagnostics" with
-  | .ok diagnostics =>
-      match diagnostics.getObjVal? "items" with
-      | .ok items =>
-          throw <| IO.userError
-            s!"expected {label} payload to omit replayed diagnostics, got {items.compress}"
-      | .error _ => pure ()
-  | .error _ => pure ()
-
 def requireFinalStreamResponse
     (label : String)
     (messages : Array Beam.Broker.StreamMessage) : IO Beam.Broker.Response := do

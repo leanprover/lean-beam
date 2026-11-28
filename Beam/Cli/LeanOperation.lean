@@ -107,22 +107,22 @@ def leanUpdateRequest (path : String) : Request :=
 
 def leanSyncRequest
     (path : String)
-    (diagnosticScope : DiagnosticScope) : Request :=
-  ({ path, diagnosticScope? := some diagnosticScope } : Beam.Lean.SyncInput).toSyncBrokerRequest
+    (diagnostics : DiagnosticScope) : Request :=
+  ({ path, diagnostics? := some diagnostics } : Beam.Lean.SyncInput).toSyncBrokerRequest
 
 def leanRefreshRequest
     (path : String)
-    (diagnosticScope : DiagnosticScope) : Request :=
-  ({ path, diagnosticScope? := some diagnosticScope } : Beam.Lean.SyncInput).toRefreshBrokerRequest
+    (diagnostics : DiagnosticScope) : Request :=
+  ({ path, diagnostics? := some diagnostics } : Beam.Lean.SyncInput).toRefreshBrokerRequest
 
 def leanSaveRequest
     (path : String)
-    (diagnosticScope : DiagnosticScope) : Request :=
-  ({ path, diagnosticScope? := some diagnosticScope } : Beam.Lean.SaveInput).toSaveBrokerRequest
+    (diagnostics : DiagnosticScope) : Request :=
+  ({ path, diagnostics? := some diagnostics } : Beam.Lean.SaveInput).toSaveBrokerRequest
 
 def leanCloseSaveRequest
     (path : String)
-    (diagnosticScope : DiagnosticScope) : Request :=
-  ({ path, diagnosticScope? := some diagnosticScope } : Beam.Lean.SaveInput).toCloseSaveBrokerRequest
+    (diagnostics : DiagnosticScope) : Request :=
+  ({ path, diagnostics? := some diagnostics } : Beam.Lean.SaveInput).toCloseSaveBrokerRequest
 
 end Beam.Cli

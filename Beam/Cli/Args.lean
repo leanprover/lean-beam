@@ -138,10 +138,11 @@ def parseHandleInput (cmdHead : String) (args : List String) : CliM (Handle × L
 private def parseLeanDiagnosticScopeArgs
     (command : String)
     (args : List String) : CliM Beam.Broker.DiagnosticScope :=
-  let usage := s!"usage: lean-beam [--pretty] [--root PATH] {command} <path> [+all-diagnostics]"
+  let usage := s!"usage: lean-beam [--pretty] [--root PATH] {command} <path> [--diagnostics errors|all]"
   match args with
   | [] => pure Beam.Broker.DiagnosticScope.errors
-  | ["+all-diagnostics"] => pure Beam.Broker.DiagnosticScope.all
+  | ["--diagnostics", "errors"] => pure Beam.Broker.DiagnosticScope.errors
+  | ["--diagnostics", "all"] => pure Beam.Broker.DiagnosticScope.all
   | _ => throw <| CliFailure.argument s!"{command} arguments" (String.intercalate " " args)
       (fun preview => s!"invalid {command} arguments: {preview}") (some usage)
 

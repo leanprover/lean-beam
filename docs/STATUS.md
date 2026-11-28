@@ -85,9 +85,8 @@ in [Compatibility Policy](COMPATIBILITY.md). Exact tool and checkpoint contracts
 - MCP diagnostic log notifications for incremental Lean diagnostics during `lean_sync`,
   `lean_refresh`, `lean_save`, and `lean_close_save`, with protocol-era opt-in documented in
   [MCP.md](MCP.md#progress-and-diagnostic-logs)
-- MCP `lean_sync` and `lean_refresh` `diagnostics_in_result` option for clients that need selected
-  current diagnostics replayed in the final structured result instead of collecting only
-  interleaved log notifications
+- unified `diagnostics.items` across CLI and MCP `sync`, `refresh`, `save`, and `close_save`
+  controlled by a single `diagnostics: "errors" | "all"` (`--diagnostics errors|all`) selector
 - bundled Lean skills for supported agent clients
 
 ### Coverage

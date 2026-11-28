@@ -95,13 +95,15 @@ inductive SaveArtifactsCompletion where
   | failure (code : JsonRpc.ErrorCode) (message : String)
   deriving FromJson, ToJson
 
-/-- Diagnostic-shaped evidence for an error that participates in save-readiness. -/
-structure SaveBlockingDiagnostic where
+/-- Diagnostic collected from the Lean worker or snapshot tree, tagged with save-readiness participation. -/
+structure SaveDiagnostic where
   range : Lean.Lsp.Range
-  severity? : Option Lean.Lsp.DiagnosticSeverity := some .error
+  severity? : Option Lean.Lsp.DiagnosticSeverity := none
   message : String
-  saveBlocking : Bool := true
+  saveBlocking : Bool := false
   completionBlocking : Bool := false
+  /-- Silent save-blocking errors remain in blocking evidence while excluded from visible counts. -/
+  silent : Bool := false
   deriving FromJson, ToJson
 
 /-- Frontend command-message evidence for an error that participates in save-readiness. -/
@@ -133,13 +135,16 @@ private def requiredField [FromJson α] (json : Json) (field : String) : Except 
 structure SaveReadinessResult where
   version : Nat
   textHash : UInt64 := 0
-  /-- Current worker snapshot diagnostics for reporting, not the save-readiness verdict. -/
+  /-- Original worker snapshot diagnostics (`collectCurrentDiagnostics`) for barrier/stale-import checks. -/
   currentDiagnostics : Array Lean.Lsp.Diagnostic := #[]
+  /-- Unified producer-classified diagnostics (`stickyDiags` + snapshot `msgLog.unreported`)
+  with consistent non-widget rendering for snapshot messages. -/
+  diagnostics : Array SaveDiagnostic := #[]
   currentWarningCount : Nat := 0
   saveReady : Bool := true
   saveReadyReason : String := "ok"
   saveReadyMessage? : Option String := none
-  blockingDiagnostics : Array SaveBlockingDiagnostic := #[]
+  blockingEvidenceInferred : Bool := false
   blockingCommandMessages : Array SaveBlockingCommandMessage := #[]
   deriving ToJson
 
@@ -149,23 +154,25 @@ instance : FromJson SaveReadinessResult where
     let textHash ← requiredField (α := UInt64) json "textHash"
     let currentDiagnostics ←
       requiredField (α := Array Lean.Lsp.Diagnostic) json "currentDiagnostics"
+    let diagnostics ←
+      requiredField (α := Array SaveDiagnostic) json "diagnostics"
     let currentWarningCount ← requiredField (α := Nat) json "currentWarningCount"
     let saveReady ← requiredField (α := Bool) json "saveReady"
     let saveReadyReason ← requiredField (α := String) json "saveReadyReason"
     let saveReadyMessage? ← optionalField? (α := String) json "saveReadyMessage"
-    let blockingDiagnostics ←
-      requiredField (α := Array SaveBlockingDiagnostic) json "blockingDiagnostics"
+    let blockingEvidenceInferred? ← optionalField? (α := Bool) json "blockingEvidenceInferred"
     let blockingCommandMessages ←
       requiredField (α := Array SaveBlockingCommandMessage) json "blockingCommandMessages"
     pure {
       version
       textHash
       currentDiagnostics
+      diagnostics
       currentWarningCount
       saveReady
       saveReadyReason
       saveReadyMessage?
-      blockingDiagnostics
+      blockingEvidenceInferred := blockingEvidenceInferred?.getD false
       blockingCommandMessages
     }
 
@@ -352,15 +359,18 @@ private def commandErrorMessages (messages : Array Lean.Message) : RequestM (Arr
       commandErrors := commandErrors.push (singleLineText (← msg.data.toString))
   pure commandErrors
 
-private def saveBlockingDiagnosticOfInteractive
-    (diagnostic : Lean.Widget.InteractiveDiagnostic) : SaveBlockingDiagnostic :=
+private def saveDiagnosticOfInteractive
+    (diagnostic : Lean.Widget.InteractiveDiagnostic)
+    (saveBlocking : Bool := false)
+    (silent : Bool := false) : SaveDiagnostic :=
   let plain := Lean.Widget.InteractiveDiagnostic.toDiagnostic diagnostic
   {
     range := diagnostic.fullRange
     severity? := plain.severity?
     message := plain.message
-    saveBlocking := true
+    saveBlocking
     completionBlocking := false
+    silent
   }
 
 private def currentDiagnosticOfInteractive
@@ -368,20 +378,29 @@ private def currentDiagnosticOfInteractive
   let plain := Lean.Widget.InteractiveDiagnostic.toDiagnostic diagnostic
   { plain with fullRange? := some diagnostic.fullRange }
 
-private def saveBlockingDiagnosticsOfMessages
+/-- Collect snapshot `msgLog.unreported` messages (matching `MessageLog.toArray`).
+Unreported errors are always retained with `saveBlocking := true` (even when silent);
+non-error messages are retained when user-visible with `saveBlocking := false`. -/
+private def saveDiagnosticsOfMessages
     (doc : Lean.Server.FileWorker.EditableDocument)
-    (messages : Array Lean.Message) : RequestM (Array SaveBlockingDiagnostic) := do
-  let mut blockingDiagnostics := #[]
+    (messages : Array Lean.Message) : RequestM (Array SaveDiagnostic) := do
+  let mut result := #[]
   for msg in messages do
     if msg.severity == MessageSeverity.error then
       let diagnostic ← Lean.Widget.msgToInteractiveDiagnostic doc.meta.text msg false
-      blockingDiagnostics := blockingDiagnostics.push (saveBlockingDiagnosticOfInteractive diagnostic)
-  pure blockingDiagnostics
+      result := result.push (saveDiagnosticOfInteractive diagnostic (saveBlocking := true) (silent := msg.isSilent))
+    else if !msg.isSilent then
+      let diagnostic ← Lean.Widget.msgToInteractiveDiagnostic doc.meta.text msg false
+      result := result.push (saveDiagnosticOfInteractive diagnostic (saveBlocking := false) (silent := false))
+  pure result
 
-private def saveBlockingDiagnosticsOfInteractive
-    (diagnostics : Array Lean.Widget.InteractiveDiagnostic) :
-    Array SaveBlockingDiagnostic :=
-  diagnostics.map saveBlockingDiagnosticOfInteractive
+/-- Copy sticky diagnostics under `diagnosticsMutex` without rendering while holding the lock. -/
+private def collectStickyDiagnostics
+    (doc : Lean.Server.FileWorker.EditableDocument) : BaseIO (Array Lean.Widget.InteractiveDiagnostic) :=
+  doc.toEditableDocumentCore.diagnosticsMutex.atomically do
+    let ds ← get
+    let sticky ← ds.stickyDiagsRef.get
+    pure sticky.toArray
 
 private def saveBlockingCommandMessages
     (messages : Array String) : Array SaveBlockingCommandMessage :=
@@ -417,40 +436,56 @@ def collectSaveReadiness
   let diagnostics := Beam.LSP.Lib.userVisibleDiagnostics (← collectCurrentDiagnostics doc)
   let diagnosticErrors := diagnostics.filter (fun diag => diag.severity? == some .error)
   let diagnosticWarnings := diagnostics.filter (fun diag => diag.severity? == some .warning)
+  let stickyDiagnostics :=
+    (Beam.LSP.Lib.userVisibleDiagnostics (← collectStickyDiagnostics doc)).map fun diag =>
+      saveDiagnosticOfInteractive diag (saveBlocking := false)
   -- Mirror Lean batch/Lake's current save-blocking message gate for the snapshot tree.
   let frontendLog := snapshotTreeMessageLog <| Lean.Language.toSnapshotTree doc.initSnap |>.getAll
   let frontendMessages := frontendLog.unreported.toArray
   let frontendErrorCount := messageSeverityCount MessageSeverity.error frontendMessages
   let frontendWarningCount := messageSeverityCount MessageSeverity.warning frontendMessages
   let commandErrors ← commandErrorMessages frontendMessages
-  let frontendBlockingDiagnostics ← saveBlockingDiagnosticsOfMessages doc frontendMessages
+  let snapshotDiagnostics ← saveDiagnosticsOfMessages doc frontendMessages
+  let collectedDiagnostics := stickyDiagnostics ++ snapshotDiagnostics
   -- Each frontend error already has a located diagnostic above. Do not also return an
   -- unlocated copy of the same Message; command-only blockers are added separately below.
   let textHash := currentDocumentTextHash doc
-  let fallbackBlockingDiagnostics :=
-    if frontendErrorCount == 0 then
-      saveBlockingDiagnosticsOfInteractive diagnosticErrors
-    else
-      frontendBlockingDiagnostics
   let some cmdState := Lean.Language.Lean.waitForFinalCmdState? doc.initSnap
-    | return ({
-      version := doc.meta.version
-      textHash
-      currentDiagnostics := diagnostics.map currentDiagnosticOfInteractive
-      currentWarningCount :=
-        if frontendWarningCount == 0 then diagnosticWarnings.size else frontendWarningCount
-      saveReady := false
-      saveReadyReason := saveReadinessNotElaboratedReason
-      saveReadyMessage? := some (saveArtifactsErrorMessage diagnosticErrors commandErrors)
-      blockingDiagnostics := fallbackBlockingDiagnostics
-      : SaveReadinessResult
-    }, none, diagnosticErrors, commandErrors)
+    | let (fallbackDiagnostics, blockingEvidenceInferred) :=
+        if frontendErrorCount == 0 then
+          let hasError := collectedDiagnostics.any (·.severity? == some .error)
+          if hasError then
+            (collectedDiagnostics.map fun diag =>
+              if diag.severity? == some .error then { diag with saveBlocking := true } else diag,
+              true)
+          else if !diagnosticErrors.isEmpty then
+            (collectedDiagnostics ++
+              diagnosticErrors.map (fun diag => saveDiagnosticOfInteractive diag (saveBlocking := true)),
+              true)
+          else
+            (collectedDiagnostics, false)
+        else
+          (collectedDiagnostics, false)
+      return ({
+        version := doc.meta.version
+        textHash
+        currentDiagnostics := diagnostics.map currentDiagnosticOfInteractive
+        diagnostics := fallbackDiagnostics
+        currentWarningCount :=
+          if frontendWarningCount == 0 then diagnosticWarnings.size else frontendWarningCount
+        saveReady := false
+        saveReadyReason := saveReadinessNotElaboratedReason
+        saveReadyMessage? := some (saveArtifactsErrorMessage diagnosticErrors commandErrors)
+        blockingEvidenceInferred
+        : SaveReadinessResult
+      }, none, diagnosticErrors, commandErrors)
   let deferredMessage? := deferredCompilationMessage? cmdState
   let saveReady := frontendErrorCount == 0 && deferredMessage?.isNone
   let readiness : SaveReadinessResult := {
     version := doc.meta.version
     textHash
     currentDiagnostics := diagnostics.map currentDiagnosticOfInteractive
+    diagnostics := collectedDiagnostics
     currentWarningCount :=
       if frontendWarningCount == 0 then diagnosticWarnings.size else frontendWarningCount
     saveReady := saveReady
@@ -461,7 +496,7 @@ def collectSaveReadiness
     saveReadyMessage? :=
       if frontendErrorCount != 0 then some (saveArtifactsErrorMessage diagnosticErrors commandErrors)
       else deferredMessage?
-    blockingDiagnostics := if saveReady then #[] else frontendBlockingDiagnostics
+    blockingEvidenceInferred := false
     blockingCommandMessages := saveBlockingCommandMessages deferredMessage?.toArray
   }
   pure (readiness, some cmdState, diagnosticErrors, commandErrors)

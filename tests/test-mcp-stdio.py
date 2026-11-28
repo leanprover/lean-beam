@@ -778,21 +778,21 @@ def expect_diagnostic_log(client, *, level, severity, path):
     fail(f"missing {level}/{severity} diagnostic log for {path}: {client.notifications}")
 
 
-def expect_reply_diagnostic(sync, *, severity, path):
+def expect_reply_diagnostic(sync, *, severity, save_blocking=None):
     diagnostics = sync.get("diagnostics", {}).get("items")
     require(isinstance(diagnostics, list) and diagnostics, f"sync reply missing diagnostics: {sync}")
     for diagnostic in diagnostics:
-        if (
-            isinstance(diagnostic, dict)
-            and diagnostic.get("severity") == severity
-            and diagnostic.get("path") == path
-        ):
-            require(isinstance(diagnostic.get("uri"), str), f"reply diagnostic missing uri: {diagnostic}")
-            require(isinstance(diagnostic.get("version"), int), f"reply diagnostic missing version: {diagnostic}")
+        if isinstance(diagnostic, dict) and diagnostic.get("severity") == severity:
+            for redundant in ("path", "uri", "version"):
+                require(redundant not in diagnostic, f"compact sync diagnostic should omit {redundant}: {diagnostic}")
             require(isinstance(diagnostic.get("range"), dict), f"reply diagnostic missing range: {diagnostic}")
             require(isinstance(diagnostic.get("message"), str) and diagnostic["message"], f"reply diagnostic missing message: {diagnostic}")
+            require(isinstance(diagnostic.get("save_blocking"), bool), f"reply diagnostic missing save_blocking: {diagnostic}")
+            require(isinstance(diagnostic.get("completion_blocking"), bool), f"reply diagnostic missing completion_blocking: {diagnostic}")
+            if save_blocking is not None and diagnostic.get("save_blocking") is not save_blocking:
+                continue
             return diagnostic
-    fail(f"missing {severity} reply diagnostic for {path}: {sync}")
+    fail(f"missing {severity} reply diagnostic (save_blocking={save_blocking}): {sync}")
 
 
 def expect_error_message_contains(response, code, needle):
@@ -1424,8 +1424,7 @@ def run_diagnostic_logging(repo_root, fixture_root, timeout):
                 "lean_sync",
                 {
                     "path": "SaveSmoke/B.lean",
-                    "diagnostic_scope": "all",
-                    "diagnostics_in_result": True,
+                    "diagnostics": "all",
                 },
             )
             require("saveReady" not in sync, f"warning-only sync should omit legacy saveReady: {sync}")
@@ -1435,19 +1434,20 @@ def run_diagnostic_logging(repo_root, fixture_root, timeout):
             require("warningCount" not in sync, f"warning-only sync should omit top-level warningCount: {sync}")
             readiness = sync.get("readiness", {})
             counts = sync.get("diagnostics", {}).get("counts", {})
+            require("blocking_diagnostics" not in readiness, f"warning-only sync should omit blocking_diagnostics: {sync}")
             require(readiness.get("save_ready") is True, f"warning-only sync should be save-ready: {sync}")
             require(
                 counts.get("warning", 0) >= 1,
                 f"warning-only sync should report diagnostic warning counts: {sync}",
             )
-            expect_reply_diagnostic(sync, severity="warning", path="SaveSmoke/B.lean")
+            expect_reply_diagnostic(sync, severity="warning", save_blocking=False)
             expect_diagnostic_log(client, level="warning", severity="warning", path="SaveSmoke/B.lean")
 
             expect_result(client.request("logging/setLevel", {"level": "error"}))
             client.notifications.clear()
             write_save_warning_file(project_root, "-- mcp stdio warning suppressed")
             sync = client.call_tool(
-                "lean_sync", {"path": "SaveSmoke/B.lean", "diagnostic_scope": "all"}
+                "lean_sync", {"path": "SaveSmoke/B.lean"}
             )
             require("saveReady" not in sync, f"suppressed warning sync should omit legacy saveReady: {sync}")
             require("save_ready" not in sync, f"suppressed warning sync should omit top-level save_ready: {sync}")
@@ -1456,8 +1456,8 @@ def run_diagnostic_logging(repo_root, fixture_root, timeout):
             require(readiness.get("save_ready") is True, f"suppressed warning sync should be save-ready: {sync}")
             require("warningCount" not in sync, f"suppressed warning sync should omit top-level warningCount: {sync}")
             require(
-                "items" not in sync.get("diagnostics", {}),
-                f"sync reply should omit diagnostic items without diagnostics_in_result: {sync}",
+                sync.get("diagnostics", {}).get("items") == [],
+                f"default sync on warning-only file should return empty diagnostics.items: {sync}",
             )
             require(
                 diagnostic_log_notifications(client) == [],
@@ -1467,7 +1467,7 @@ def run_diagnostic_logging(repo_root, fixture_root, timeout):
             client.notifications.clear()
             (project_root / "SaveSmoke" / "B.lean").write_text('def bVal : Nat := "broken"\n', encoding="utf-8")
             sync = client.call_tool(
-                "lean_sync", {"path": "SaveSmoke/B.lean", "diagnostics_in_result": True}
+                "lean_sync", {"path": "SaveSmoke/B.lean"}
             )
             require("saveReady" not in sync, f"broken sync should omit legacy saveReady: {sync}")
             require("save_ready" not in sync, f"broken sync should omit top-level save_ready: {sync}")
@@ -1477,19 +1477,20 @@ def run_diagnostic_logging(repo_root, fixture_root, timeout):
             require("warningCount" not in sync, f"broken sync should omit top-level warningCount: {sync}")
             current = sync.get("diagnostics", {}).get("counts", {})
             readiness = sync.get("readiness", {})
+            require("blocking_diagnostics" not in readiness, f"broken sync should omit blocking_diagnostics: {sync}")
             require(current.get("error", 0) >= 1, f"broken sync should count errors: {sync}")
             require(readiness.get("save_ready") is False, f"broken sync should not be save-ready: {sync}")
             require(
                 readiness.get("blocking_error_count", 0) >= 1,
                 f"broken sync should report save-blocking errors: {sync}",
             )
-            expect_reply_diagnostic(sync, severity="error", path="SaveSmoke/B.lean")
+            expect_reply_diagnostic(sync, severity="error", save_blocking=True)
             require(
                 all(
                     diagnostic.get("severity") == "error"
                     for diagnostic in sync.get("diagnostics", {}).get("items", [])
                 ),
-                f"default replayed diagnostics should be error-only: {sync}",
+                f"default diagnostics.items should be error-only: {sync}",
             )
             expect_diagnostic_log(client, level="error", severity="error", path="SaveSmoke/B.lean")
         finally:
@@ -1503,7 +1504,7 @@ def run_diagnostic_logging(repo_root, fixture_root, timeout):
                     "tools/call",
                     {
                         "name": "lean_sync",
-                        "arguments": {"path": "SaveSmoke/B.lean", "diagnostic_scope": "all"},
+                        "arguments": {"path": "SaveSmoke/B.lean", "diagnostics": "all"},
                     },
                 )
             )
@@ -1523,7 +1524,7 @@ def run_diagnostic_logging(repo_root, fixture_root, timeout):
                     "tools/call",
                     {
                         "name": "lean_sync",
-                        "arguments": {"path": "SaveSmoke/B.lean", "diagnostic_scope": "all"},
+                        "arguments": {"path": "SaveSmoke/B.lean", "diagnostics": "all"},
                     },
                     log_level="warning",
                 )
