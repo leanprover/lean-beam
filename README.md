@@ -98,8 +98,9 @@ Codex and Claude commands install the skill and register MCP together; Pi uses t
 ./scripts/install-beam.sh --pi # CLI skill only
 ```
 
-At the toolchain prompt, select the Lean versions used by your projects. The default is Beam's
-own pinned toolchain, which may differ from your project's version.
+At the toolchain prompt, select the Lean versions used by your projects. The default uses compatible
+SDKs already installed through Elan and keeps active Beam targets whose SDKs are still available.
+When no compatible SDK is installed, the plan shows the checkout's pinned SDK as a download.
 
 The standalone installer puts commands in `~/.local/bin`; make sure that directory is on `PATH`.
 Beam is installed once for your agent tools; you do not add it to each project's lakefile.

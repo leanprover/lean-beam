@@ -1200,6 +1200,12 @@ verify_active_installation() {
   fi
 }
 
+retained_generation_directory() {
+  if [ "$add_to_current" -eq 1 ] && [ -n "$prepared_active_identity" ]; then
+    printf '%s/%s\n' "$versions_root" "${prepared_active_identity%% *}"
+  fi
+}
+
 toolchain_can_be_retained() {
   if canonical_release_line_for_toolchain "$1" > /dev/null && ! toolchain_is_validated_or_compatible "$1"; then
     return 1
@@ -1639,13 +1645,18 @@ validate_runtime_version_for_reuse() {
 }
 
 ensure_runtime_artifacts() {
+  local retained_generation=""
   confirm_path_edit "build Beam runtime artifacts in the source checkout" "$repo_root/.lake/build"
-  echo "building beam runtime artifacts" >&2
   prepared_frontend_prefix="$prepared_frontend_sdk"
   if [ -z "$prepared_frontend_prefix" ]; then
+    retained_generation="$(retained_generation_directory)"
+    if [ -n "$retained_generation" ]; then
+      "$construction_tool" verify-retained-generation "$retained_generation" || return 1
+    fi
     prepared_frontend_prefix="$(env -u LEAN_SYSROOT elan run --install "$prepared_frontend_toolchain" lean --print-prefix)"
   fi
   prepared_frontend_prefix="$(cd -P "$prepared_frontend_prefix" && pwd)"
+  echo "building beam runtime artifacts" >&2
   (
     cd "$repo_root"
     env -u LAKE_HOME -u LEAN_PATH -u LEAN_SRC_PATH -u LEAN_CC -u LEAN_AR -u LEAN_ABORT_ON_PANIC \
@@ -1884,9 +1895,7 @@ show_toolchain_plan() {
 prepare_install_version() {
   local staging_root="$1"
   local source_commit_arg="-" retained_generation=""
-  if [ "$add_to_current" -eq 1 ]; then
-    retained_generation="$versions_root/${prepared_active_identity%% *}"
-  fi
+  retained_generation="$(retained_generation_directory)"
   stage_runtime_tree "$staging_root"
   prepared_source_commit="$(repo_source_commit)"
   if [ -n "$prepared_source_commit" ]; then

@@ -121,6 +121,18 @@ private def fingerprintTarget (toolchain : String) (allowDownload : Bool) :
     (if System.Platform.isWindows then "lean.exe" else "lean")
   pure (fingerprint, lean)
 
+/-- Verify the recorded SDK identities without installing toolchains or building artifacts. -/
+def fingerprintRetainedTargets (targets : Array Beam.Installation.Target) :
+    IO (List (String × (ToolchainFingerprint × System.FilePath))) :=
+  targets.toList.mapM fun target => do
+    let (fingerprint, lean) ← fingerprintTarget target.toolchain false
+    unless Beam.sameCanonicalPath lean target.lean &&
+        fingerprint.compilerRevision == target.compilerRevision do
+      throw <| IO.userError <|
+        s!"Active Lean target {target.toolchain} changed since installation. Restore its SDK or rebuild " ++
+        "explicitly with --toolchain or --custom-toolchain and include every target you want to keep."
+    pure (target.toolchain, (fingerprint, lean))
+
 /-- Explicit installer work: build each target, copy its outputs into staging, qualify the staged
 copies, then publish one record. Each target is built from scratch in a temporary directory; only
 Lake's own artifact cache can make a rebuild cheaper. -/
@@ -129,16 +141,10 @@ def construct (source frontendSdk root : System.FilePath) (sourceCommit : Option
     (retainedTargets : Array Beam.Installation.Target := #[]) : IO InstallManifest := do
   require (!toolchains.isEmpty) "installation construction requires at least one target"
   require (!(← (root / "manifest.json").pathExists)) "refusing to extend a published installation"
-  -- Check retained SDKs before any target build or download, then use these same fingerprints.
-  let retained ← retainedTargets.toList.mapM fun target => do
+  for target in retainedTargets do
     require (toolchains.contains target.toolchain) s!"missing retained Lean target: {target.toolchain}"
-    let (fingerprint, lean) ← fingerprintTarget target.toolchain false
-    unless Beam.sameCanonicalPath lean target.lean &&
-        fingerprint.compilerRevision == target.compilerRevision do
-      throw <| IO.userError <|
-        s!"Active Lean target {target.toolchain} changed since installation. Restore its SDK or rebuild " ++
-        "explicitly with --toolchain or --custom-toolchain and include every target you want to keep."
-    pure (target.toolchain, (fingerprint, lean))
+  -- Recheck even after frontend bootstrap, then use these same fingerprints for construction.
+  let retained ← fingerprintRetainedTargets retainedTargets
   let work := root / constructionDirName
   -- Construction owns this directory because it created it: any existing entry, including a link,
   -- is refused and left untouched.

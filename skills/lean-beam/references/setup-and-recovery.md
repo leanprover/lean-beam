@@ -23,11 +23,11 @@ Code, Pi Agent, OpenCode, Mistral Vibe, or Antigravity; `--all-skills` installs 
 agent skill target.
 
 The installer puts `lean-beam`, `lean-beam-search`, and `lean-beam-mcp` in `~/.local/bin`, stages
-the self-contained runtime under `BEAM_INSTALL_ROOT` (default `~/.local/share/beam`), requires
-`elan` on `PATH`, and prebuilds the pinned `lean-toolchain` target by default. Select additional
-project toolchains with repeated `--toolchain NAME` or `--custom-toolchain NAME` flags. Each run
-selects the complete target set: include every target you want to keep, because explicit selections
-do not retain the pinned target or targets from the previous installation.
+the self-contained runtime under `BEAM_INSTALL_ROOT` (default `~/.local/share/beam`), and requires
+`elan` on `PATH`. The default uses locally installed compatible SDKs and keeps available active
+Beam targets. Without a compatible local SDK, the plan lists the checkout's pin as a download.
+Use `--add-toolchain NAME` or `--add-custom-toolchain NAME` to extend the active set. Repeated
+`--toolchain NAME` and `--custom-toolchain NAME` flags select a complete replacement set.
 
 Restart active agent and MCP client sessions after installing. Changing the launcher's `current`
 link does not retarget a running process.

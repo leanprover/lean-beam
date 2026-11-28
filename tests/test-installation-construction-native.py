@@ -48,9 +48,11 @@ def install(label, *options, ok=True):
     return result
 
 
-options = [option for target in targets for option in ["--toolchain", target]]
-install("first independent construction (cache disabled)", *options)
 install_root = Path(env["HOME"]) / ".local/share/beam"
+install_root.mkdir(parents=True)
+add_options = [option for target in targets for option in ["--add-toolchain", target]]
+install("add targets to an empty installation (cache disabled)", *add_options)
+options = [option for target in targets for option in ["--toolchain", target]]
 generation = (install_root / "current").resolve()
 record_path = generation / "manifest.json"
 record_bytes = record_path.read_bytes()
@@ -253,5 +255,43 @@ assert (install_root / "current").resolve() == custom_generation
 assert custom_manifest.read_bytes() == custom_record
 assert not list(install_root.glob(".staging-*"))
 print("additive construction refused a relinked custom target and preserved publication", flush=True)
+
+for selector in targets:
+    name = selector.replace("/", "--").replace(":", "---")
+    (fixture_elan / "toolchains" / name).unlink()
+
+# With no local official SDK, the frontend would need the missing addition. Intercept any attempt
+# to download it while letting the real Elan handle installed-only fingerprints.
+real_elan = shutil.which("elan", path=env["PATH"])
+assert real_elan is not None
+stub_bin = validation / "bootstrap-probe"
+stub_bin.mkdir()
+download_attempt = validation / "bootstrap-download-attempt"
+stub = stub_bin / "elan"
+stub.write_text(
+    "#!/bin/sh\n"
+    'if [ "${1-}" = run ] && [ "${2-}" = --install ]; then\n'
+    f'  printf "%s\\n" "$3" > {shlex.quote(str(download_attempt))}\n'
+    "  exit 97\n"
+    "fi\n"
+    f'exec {shlex.quote(real_elan)} "$@"\n',
+    encoding="utf-8",
+)
+stub.chmod(0o755)
+env["PATH"] = str(stub_bin) + os.pathsep + env["PATH"]
+failed = install("reject a relinked target before a frontend SDK download", "--add-toolchain", targets[0], ok=False)
+assert failed.returncode != 0 and f"Active Lean target {custom} changed since installation" in failed.stderr, (
+    failed.stderr
+)
+assert not download_attempt.exists(), failed.stderr
+
+custom_link.unlink()
+custom_link.symlink_to(rc_sdk, target_is_directory=True)
+blocked = install("allow frontend SDK download after verifying a healthy target", "--add-toolchain", targets[0], ok=False)
+assert blocked.returncode == 97 and download_attempt.read_text().strip() == targets[0], blocked.stderr
+assert (install_root / "current").resolve() == custom_generation
+assert custom_manifest.read_bytes() == custom_record
+assert not list(install_root.glob(".staging-*"))
+print("frontend bootstrap downloads are gated by retained SDK identity", flush=True)
 
 shutil.rmtree(validation)
