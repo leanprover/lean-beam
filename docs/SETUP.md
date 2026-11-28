@@ -162,15 +162,15 @@ an existing MCP registration is absent. The installer does not inspect existing 
 for this summary, and its setup hints are optional. Retain any client-home overrides when rerunning
 a hint. For a read-only inspection of client setup, use `lean-beam doctor clients`.
 
-Select the supported Lean toolchains used by your projects. Accepting the default selects Beam's
-repo-pinned toolchain; it does not discover and install every project's target. Each installer run
-selects the complete set, so include all targets you want the new installation to retain.
+Press Enter to build Beam for compatible Lean versions already installed through Elan, including
+release candidates. To use a different set, enter the exact versions your projects use. Each
+install replaces the complete selection.
 
 These forms install:
 
 - `lean-beam`, `lean-beam-search`, and `lean-beam-mcp` into `~/.local/bin`
 - an immutable runtime payload under `BEAM_INSTALL_ROOT`, default `~/.local/share/beam`
-- project runtimes for the selected toolchains (the repo-pinned toolchain by default)
+- one project runtime for each selected Lean toolchain
 
 Each install rebuilds the runtime binaries from the current source checkout before staging the
 immutable runtime payload and its provenance manifest. Stop existing owners and MCP servers before
@@ -192,39 +192,31 @@ then restart active agent sessions so they load the new `rocq-beam` commands.
 The installer requires `elan` on `PATH`. Make sure `~/.local/bin` is on `PATH` before using the
 installed wrappers directly.
 
-## Validated And Compatible Toolchains
+## Choose Lean Versions
 
 This section describes toolchain selection for checkout installations. Bundled Beam uses its
 [containing Lean installation](#use-beam-bundled-with-lean).
 
-The supported Lean release window is 4.34–4.36. The repository defaults to 4.36.0-rc1, a release
-candidate. For a project outside that window, use a Beam revision that supports its existing
-toolchain. Keep the project's `lean-toolchain` and dependency pins unchanged unless upgrading the
-project itself is the task.
+The supported Lean release window is 4.34–4.36, including exact patch and release candidate
+versions. Beam builds a separate runtime for the exact Lean version each project uses. For a
+project outside this window, use a Beam revision that supports its existing toolchain. See
+[Compatibility](COMPATIBILITY.md) for the support policy.
 
-Lean Beam distinguishes exact validated toolchains from compatible release lines. Exact toolchains
-listed in [`validated-lean-toolchains`](../validated-lean-toolchains) receive dedicated Linux
-compatibility jobs. The [CI macOS mode](TESTING.md#ci-map) selects one combined job or the full
-macOS matrix. Installer tests prebuild every validated toolchain in either mode.
-That list contains the latest stable point release in each stable line (4.34.1 and 4.35.0), plus
-the pinned 4.36.0-rc1 until 4.36 has a stable release. Other RCs and superseded stable points use
-local qualification.
-The repository file is the installer's validated allowlist, rather than a runtime-selection policy.
+The **Suggested Lean versions** list shows local compatible SDKs, the targets active in Beam,
+and supported versions available to download. Press Enter at **Build Beam for** to use the
+local compatible SDKs and active targets whose SDKs are still available. For a
+different set, enter numbers or exact versions such as `4.34.0` or `4.34.0-rc1`, separated by spaces
+or commas. You can use `all` plus an exact version to include the default set and that version.
 
-[`compatible-lean-release-lines`](../compatible-lean-release-lines) lists canonical Lean release
-lines whose other patch and release-candidate toolchains the installer may build and qualify locally.
+When Elan has no compatible local SDK, the plan lists the checkout's pinned SDK as a download.
+Interactive installs ask for approval and unattended installs with `--dont-ask` proceed.
+With a compatible SDK already present, the default uses local SDKs.
 
-For example, a `leanprover/lean4:v4.34` entry admits canonical immutable names such as
-`leanprover/lean4:v4.34.0-rc1` and `leanprover/lean4:v4.34.2`. It does not admit nightlies, mutable
-aliases, linked toolchains, other vendors, or malformed version spellings. Release-line admission is
-not the same claim as exact CI validation: the installer builds a bundle for the exact resolved toolchain
-fingerprint and loads the resulting plugin in a small Lean elaboration probe before marking that
-bundle ready.
+The install plan lists the **complete set** the new Beam installation will serve. After you
+confirm, Elan can download missing official SDKs. Select every version you want to keep using.
 
-The repository's [`lean-toolchain`](../lean-toolchain) is selected when no toolchain flags or
-interactive choices specify another set. Each successful installer run publishes the **complete selected
-target set**. It does not add to the previous installation's targets or automatically retain the
-repo-pinned target when you select others. Include every toolchain you want to keep using.
+If a version fails to build or pass its checks, the installer names it and shows how to retry
+with the remaining versions. Your previous Beam installation stays active.
 
 Removing an external Lean SDK does not remove its recorded Beam target. Other installed targets
 and `--version` remain usable; selecting the removed SDK reports a setup error. Restore that exact
@@ -239,19 +231,20 @@ For example, select two project toolchains in one invocation:
   --toolchain leanprover/lean4:v4.35.0
 ```
 
-Alternatively, select every exact validated toolchain:
+To add a version while keeping the active Beam targets:
 
 ```bash
-./scripts/install-beam.sh --all-validated
+./scripts/install-beam.sh --add-toolchain 4.36.0-rc2
 ```
 
-`--all-validated` prebuilds the finite exact validated allowlist; it does not attempt every possible
-RC or patch version from compatible release lines. To select a compatible RC or patch variant,
-include its exact name, such as `--toolchain leanprover/lean4:v4.34.0-rc1`, in the target list.
+Use `--add-custom-toolchain <name>` for an existing Elan link. In additive mode a missing or
+unsupported retained SDK, an invalid manifest, or a change to the active installation during
+setup stops the install. Restore the SDKs or choose a complete replacement set with
+`--toolchain` and `--custom-toolchain`. Adding a version builds a separate immutable generation
+and reuses an identical verified generation when one already exists.
 
-If you are working on Lean itself or another local Lean build through an elan-linked toolchain, use
-`--custom-toolchain <toolchain>` to explicitly accept and prebuild that toolchain for this Beam
-install:
+If you are working on Lean itself or another local Lean build through an elan-linked toolchain,
+use `--custom-toolchain <toolchain>` to build and install Beam for that toolchain:
 
 ```bash
 elan toolchain link lean4-dev /path/to/lean/build/release/stage1
@@ -1248,15 +1241,11 @@ write-location prompt before approving writes.
 ## Slow Or Offline Installs
 
 On a cold machine, first bundle builds may need network access to fetch dependencies. When
-travelling or working on a slow connection, install the exact validated Lean toolchains into the
-host elan cache ahead of time:
+travelling or working on a slow connection, install the exact Lean toolchains you need into your
+Elan cache ahead of time. For example:
 
 ```bash
-grep -v '^[[:space:]]*#' validated-lean-toolchains | sed '/^[[:space:]]*$/d' |
-  while IFS= read -r toolchain; do
-    elan toolchain install "$toolchain"
-  done
+elan toolchain install leanprover/lean4:v4.35.0
 ```
 
-Then run the installer with `--toolchain <toolchain>` for the target releases you need, or
-`--all-validated` for the full validated allowlist.
+Then run the installer with `--toolchain <toolchain>` for each release you need.

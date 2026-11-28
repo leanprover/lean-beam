@@ -91,6 +91,51 @@ assert not (install_root / "state").exists(), "construction persisted state outs
 assert not list(install_root.glob(".staging-*")), "construction retained a staging tree"
 print("construction left no build directories or persistent cache", flush=True)
 
+def additive_plan(*options, cold=False):
+    # The lack of a terminal declines approval before any persistent setup.
+    command = ["bash", "scripts/install-beam.sh", *options]
+    if cold:
+        command = ["bash", "-c", '. scripts/install-beam.sh; construction_tool="$PWD/.absent-helper"; main "$@"',
+                   "cold-install", *options]
+    return subprocess.run(command, cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=30)
+
+
+for cold in [False, True]:
+    plan = additive_plan("--add-toolchain", targets[0], cold=cold)
+    assert plan.returncode != 0 and "refusing to install without confirmation" in plan.stderr, plan.stderr
+    assert "keep active targets and add the requested toolchains" in plan.stderr, plan.stderr
+    assert all(selector in plan.stderr for selector in targets), plan.stderr
+    assert "Elan will download" not in plan.stderr, plan.stderr
+    assert (install_root / "current").resolve() == generation
+    assert record_path.read_bytes() == record_bytes
+    assert not list(install_root.glob(".staging-*"))
+
+try:
+    record_path.write_text('{"schemaVersion":4,"payloadHash":"invalid"}')
+    for cold in [False, True]:
+        invalid = additive_plan("--add-toolchain", targets[0], cold=cold)
+        assert invalid.returncode != 0 and "cannot add toolchains" in invalid.stderr, invalid.stderr
+        assert "Install Plan" not in invalid.stderr, invalid.stderr
+finally:
+    record_path.write_bytes(record_bytes)
+
+active_sdk_link = fixture_elan / "toolchains" / targets[0].replace("/", "--").replace(":", "---")
+sdk_source = active_sdk_link.readlink()
+active_sdk_link.unlink()
+try:
+    missing = additive_plan("--add-toolchain", targets[1])
+    assert missing.returncode != 0 and f"cannot keep active Lean target {targets[0]}" in missing.stderr, (
+        missing.stderr
+    )
+    assert "Install Plan" not in missing.stderr, missing.stderr
+finally:
+    active_sdk_link.symlink_to(sdk_source, target_is_directory=True)
+
+assert (install_root / "current").resolve() == generation
+assert record_path.read_bytes() == record_bytes
+print("additive preflight preserved the active generation and refused invalid or missing targets", flush=True)
+
 # Both constructions above are cache-disabled. Later cases share only this owned fixture cache,
 # leaving the independent rebuild comparison and the host SDK caches untouched.
 fixture_cache = validation / "lake-cache"
@@ -111,9 +156,12 @@ assert (legacy / "sentinel").read_text() == "earlier construction cache"
 assert sorted(str(path.relative_to(install_root)) for path in (install_root / "state").rglob("*")) == legacy_before
 print("reinstall left an earlier construction cache untouched and wrote nothing new", flush=True)
 
+missing_name = "construction-missing"
 failed = install("reject missing later target (fixture cache)",
-                 "--toolchain", targets[0], "--custom-toolchain", "construction-missing", ok=False)
+                 "--toolchain", targets[0], "--custom-toolchain", missing_name, ok=False)
 assert failed.returncode != 0
+assert f"Could not prepare Beam for '{missing_name}'." in failed.stderr, failed.stderr
+assert f"at 'Build Beam for':\n  {targets[0]}\n" in failed.stderr, failed.stderr
 assert (install_root / "current").resolve() == generation
 assert record_path.read_bytes() == record_bytes
 assert len(list((install_root / "versions").iterdir())) == 1
@@ -157,6 +205,8 @@ failed = install("reject later plugin qualification (fixture cache)",
 assert failed.returncode != 0, failed.stdout + failed.stderr
 assert f"failed to qualify the Beam runtime for target {failing_name}" in failed.stderr, failed.stderr
 assert "fixture SDK refuses plugin loads" in failed.stderr, failed.stderr
+assert f"Could not prepare Beam for '{failing_name}'." in failed.stderr, failed.stderr
+assert f"at 'Build Beam for':\n  {targets[0]}\n" in failed.stderr, failed.stderr
 assert (install_root / "current").resolve() == generation
 assert record_path.read_bytes() == record_bytes
 assert len(list((install_root / "versions").iterdir())) == 1
@@ -169,5 +219,15 @@ for artifact in record["artifacts"]:
     path = generation / artifact["destination"]
     assert not path.is_symlink() and path.stat().st_nlink == 1, path
     assert hashlib.sha256(path.read_bytes()).hexdigest() == artifact["hash"], path
+
+install("select a single toolchain for an additive update", "--toolchain", targets[0])
+single = (install_root / "current").resolve()
+single_record = (single / "manifest.json").read_bytes()
+assert single != generation
+install("add the RC to the active toolchain set", "--add-toolchain", targets[1].split(":v", 1)[1])
+assert (install_root / "current").resolve() == generation
+assert record_path.read_bytes() == record_bytes
+assert (single / "manifest.json").read_bytes() == single_record
+print("adding the RC preserved the active stable target and reused the verified complete generation", flush=True)
 
 shutil.rmtree(validation)

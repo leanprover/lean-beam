@@ -35,4 +35,17 @@ def readInstallManifest (path : System.FilePath) : IO InstallManifest := do
   let json ← IO.ofExcept <| Json.parse (← IO.FS.readFile path)
   IO.ofExcept <| parseInstallManifest json
 
+/-- The installer's read-only preflight protocol. Check all selectors before emitting any. -/
+def printInstallManifestTargets (path : System.FilePath) (payload : String) : IO Unit := do
+  let manifest ← readInstallManifest path
+  unless manifest.payloadHash == payload do
+    throw <| IO.userError "installation manifest does not match its generation directory"
+  let names := manifest.components.targets.map (·.toolchain)
+  for name in names do
+    if name.startsWith "-" || name == "." || name == ".." ||
+        name.toList.any (fun c => c.isWhitespace || c.toNat < 32 || c == '\\' || c == ',') then
+      throw <| IO.userError "installation manifest has an invalid toolchain name"
+  for name in names do
+    IO.println name
+
 end Beam.Installation

@@ -343,6 +343,7 @@ approve_requested_writes() {
     die "refusing to install without confirmation; rerun with --dont-ask to approve Beam-owned installer edits"
   fi
 
+  local planned_root=""
   while true; do
     validate_requested_location_config
     print_write_locations
@@ -355,7 +356,12 @@ approve_requested_writes() {
         return 0
         ;;
       change)
+        planned_root="$install_root"
         prompt_install_location_changes
+        if [ "$planned_root" != "$install_root" ] && [ -n "$prepared_repo_toolchain" ]; then
+          prepare_active_installation
+          show_toolchain_plan
+        fi
         ;;
       reject)
         die "cancelled before: Write Locations"

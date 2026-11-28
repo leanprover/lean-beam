@@ -137,7 +137,8 @@ class ToolchainRegistryTests(unittest.TestCase):
 
 class InstallerRegistryTests(unittest.TestCase):
     def run_installer(self, *, registries=None, missing=None, partial_failure=None,
-                      args=("--all-validated",), pinned=PINNED):
+                      args=("--all-validated",), pinned=PINNED, selection=None, installed=(),
+                      active=None, plan_only=False):
         with tempfile.TemporaryDirectory(prefix="beam-installer-registry-") as tmp:
             root = Path(tmp)
             (root / "scripts").mkdir()
@@ -156,7 +157,33 @@ class InstallerRegistryTests(unittest.TestCase):
 
             stub_bin = root / "bin"
             stub_bin.mkdir()
+            elan_dir = root / "elan home"
+            for toolchain in installed:
+                bin_dir = elan_dir / "toolchains" / toolchain.replace("/", "--").replace(":", "---") / "bin"
+                bin_dir.mkdir(parents=True)
+                for exe in ["lean", "lake"]:
+                    path = bin_dir / exe
+                    path.write_text("#!/bin/sh\nexit 77\n")
+                    path.chmod(0o755)
             marker = root / "setup-called"
+            if active is not None:
+                payload = "a" * 64
+                install = root / "install"
+                current = install / "versions" / payload
+                current.mkdir(parents=True)
+                (install / "current").symlink_to(current, target_is_directory=True)
+                (install / ".lean-beam-install-root").write_text(f"schema=1\nowner=lean-beam\nroot={install}\n")
+                for artifact in ["LICENSE", "bin/lean-beam", "bin/lean-beam-search", "bin/lean-beam-mcp",
+                                 "libexec/beam-cli", "libexec/lean-beam-mcp"]:
+                    path = current / artifact
+                    path.parent.mkdir(exist_ok=True)
+                    path.touch()
+                    path.chmod(0o755)
+                (current / "manifest.json").write_text("\n".join(active) + "\n")
+                helper = root / ".lake/build/bin/beam-install-runtime"
+                helper.parent.mkdir(parents=True)
+                helper.write_text('#!/bin/sh\n[ "$1" = manifest-targets ] || exit 77\ncat "$2"\n')
+                helper.chmod(0o755)
             # No write approval is given. Guard setup/build commands against accidental execution.
             for command in ["elan", "lake", "mkdir", "mktemp"]:
                 stub = stub_bin / command
@@ -169,6 +196,7 @@ class InstallerRegistryTests(unittest.TestCase):
             env.update({
                 "PATH": str(stub_bin) + os.pathsep + env["PATH"],
                 "HOME": str(root / "home"),
+                "ELAN_HOME": str(elan_dir),
                 "BEAM_BIN_HOME": str(root / "commands"),
                 "BEAM_INSTALL_ROOT": str(root / "install"),
                 "BEAM_REGISTRY_SETUP_MARKER": str(marker),
@@ -188,13 +216,25 @@ class InstallerRegistryTests(unittest.TestCase):
                     'exec "$BEAM_REGISTRY_REAL_AWK" "$@"\n'
                 )
                 stub.chmod(0o755)
-            result = subprocess.run(
-                ["bash", str(root / "scripts/install-beam.sh"), *args],
-                cwd=root, env=env, input=b"", capture_output=True, timeout=10, check=False,
-            )
+            installer = str(root / "scripts/install-beam.sh")
+            command = ["bash", installer, *args]
+            input_text = b""
+            if selection is not None or plan_only:
+                # Exercise the real menu and plan without a terminal or permission to install.
+                command = ["bash", "-eu", "-c",
+                           '. "$1"; prepared_repo_toolchain="$2"; prepare_local_toolchains; '
+                           'prepare_active_installation; '
+                           'if [ "$3" = menu ]; then prompt_toolchain_selection; '
+                           'else ensure_install_root_ready() { exit 78; }; fi; shift 3; main "$@"',
+                           "installer-menu", installer, pinned, "menu" if not plan_only else "plan", *args]
+                input_text = ((selection or "") + "\n").encode()
+            result = subprocess.run(command, cwd=root, env=env, input=input_text,
+                                    capture_output=True, timeout=10, check=False)
             self.assertEqual(result.stdout, b"")
             self.assertFalse(marker.exists(), result.stderr)
             for name in ["home", "commands", "install", ".lake"]:
+                if active is not None and name in {"install", ".lake"}:
+                    continue
                 self.assertFalse((root / name).exists(), result.stderr)
             return result
 
@@ -291,9 +331,38 @@ class InstallerRegistryTests(unittest.TestCase):
         result = self.run_installer(args=("--toolchain", toolchain))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(b"Install Plan", result.stderr)
-        self.assertIn(f"{toolchain} (release-line compatible)".encode(), result.stderr)
+        self.assertIn(toolchain.encode(), result.stderr)
         self.assertIn(b"refusing to install without confirmation", result.stderr)
         self.assertNotIn(b"unsupported Lean toolchain", result.stderr)
+
+    def test_interactive_all_keeps_an_explicit_rc(self):
+        rc = STABLE_LINE + ".0-rc2"
+        local_patch = STABLE_LINE + ".0"
+        result = self.run_installer(args=(), selection="all,99.1.0-rc2 2",
+                                    installed=[local_patch])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assert_plan_targets(result, [local_patch, rc, STABLE])
+
+    def assert_plan_targets(self, result, expected):
+        _, plan = result.stderr.decode().split("Install Plan", 1)
+        target_list = plan.split("build Beam for", 1)[1].split("target set", 1)[0]
+        self.assertEqual(target_list.split(), expected)
+        self.assertIn("refusing to install without confirmation", plan)
+
+    def test_interactive_menu_lists_and_selects_locally_installed_versions(self):
+        local_patch = STABLE_LINE + ".0"
+        retired = "leanprover/lean4:v99.0.9"
+        result = self.run_installer(args=(), selection="999\n3",
+                                    installed=[STABLE, local_patch, retired])
+        self.assertEqual(result.returncode, 1, result.stderr)
+        menu = result.stderr.decode().split("Install Plan", 1)[0]
+        self.assertIn("1  99.2.0-rc1 (not installed - Elan will download)", menu)
+        self.assertIn("2  99.1.2 (installed)", menu)
+        self.assertIn("3  99.1.0 (installed)", menu)
+        self.assertIn("No Lean version numbered 999.", menu)
+        self.assertEqual(menu.count("Build Beam for [Enter: installed versions]"), 2)
+        self.assertNotIn("99.0.9", menu)
+        self.assert_plan_targets(result, [local_patch])
 
     def test_minimum_release_variants_reach_confirmation_without_writing(self):
         registries = {
@@ -314,12 +383,60 @@ class InstallerRegistryTests(unittest.TestCase):
                 self.assertNotIn(b"unsupported Lean toolchain", result.stderr)
 
     def test_default_install_requires_confirmation_without_writing(self):
-        result = self.run_installer(args=())
+        local_rc = STABLE_LINE + ".0-rc2"
+        for selection in [None, ""]:
+            with self.subTest(selection=selection):
+                result = self.run_installer(args=(), selection=selection, installed=[local_rc])
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assert_plan_targets(result, [local_rc])
+                self.assertNotIn(b"Elan will download", result.stderr.split(b"Install Plan", 1)[1])
+
+    def test_exact_version_spellings_select_same_sdk(self):
+        for spelling in ["99.2.0-rc1", "v99.2.0-rc1", PINNED]:
+            with self.subTest(spelling=spelling):
+                result = self.run_installer(args=("--toolchain", spelling))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assert_plan_targets(result, [PINNED])
+
+    def test_cold_default_labels_the_pinned_sdk_download(self):
+        result = self.run_installer(args=(), selection="")
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn(b"Install Plan", result.stderr)
-        self.assertIn(PINNED.encode(), result.stderr)
-        self.assertNotIn(STABLE.encode(), result.stderr)
-        self.assertIn(b"refusing to install without confirmation", result.stderr)
+        self.assert_plan_targets(result, [PINNED])
+        self.assertIn(f"Elan will download {PINNED}".encode(), result.stderr)
+        unattended = self.run_installer(args=("--dont-ask",), plan_only=True)
+        self.assertEqual(unattended.returncode, 78, unattended.stderr)
+        self.assertIn(f"Elan will download {PINNED}".encode(), unattended.stderr)
+
+    def test_default_labels_but_omits_a_missing_active_release(self):
+        local_rc = STABLE_LINE + ".0-rc2"
+        result = self.run_installer(args=(), installed=[local_rc], active=[STABLE, local_rc], selection="")
+        self.assert_plan_targets(result, [local_rc])
+        self.assertIn(b"99.1.0-rc2 (installed, active in Beam)", result.stderr)
+        self.assertIn(b"99.1.2 (not installed - Elan will download, active in Beam)", result.stderr)
+        self.assertNotIn(b"Elan will download", result.stderr.split(b"Install Plan", 1)[1])
+
+    def test_additive_plan_has_only_the_active_set_and_normalized_additions(self):
+        rc = "leanprover/lean4:v99.1.0-rc2"
+        for spelling in ["99.1.0-rc2", "v99.1.0-rc2", rc]:
+            with self.subTest(spelling=spelling):
+                result = self.run_installer(args=("--add-toolchain", spelling),
+                                            installed=[STABLE, PINNED], active=[STABLE])
+                self.assert_plan_targets(result, [STABLE, rc])
+                self.assertIn(f"Elan will download {rc}".encode(), result.stderr)
+
+    def test_additive_plan_refuses_to_drop_an_unavailable_active_release(self):
+        result = self.run_installer(args=("--add-toolchain", "99.1.0-rc2"),
+                                    installed=[PINNED], active=[STABLE])
+        self.assertIn(f"cannot keep active Lean target {STABLE}".encode(), result.stderr)
+        self.assertNotIn(b"Install Plan", result.stderr)
+
+    def test_additive_custom_target_must_be_local(self):
+        result = self.run_installer(args=("--add-custom-toolchain", "lean-dev"),
+                                    installed=[PINNED], active=[PINNED])
+        self.assertIn(b"cannot add custom Lean target lean-dev", result.stderr)
+        result = self.run_installer(args=("--add-custom-toolchain", "lean-dev"),
+                                    installed=[PINNED, "lean-dev"], active=[PINNED])
+        self.assert_plan_targets(result, [PINNED, "lean-dev", "(custom)"])
 
 
 if __name__ == "__main__":

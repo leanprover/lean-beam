@@ -26,17 +26,24 @@ def ensureElan : IO Unit := do
   unless ← Beam.commandAvailable "elan" do
     throw <| IO.userError "missing elan on PATH"
 
-private def readRequiredToolchainCmdTrim (toolchain exe : String) (args : Array String := #[]) :
+private def readRequiredToolchainCmdTrim (toolchain exe : String) (allowDownload : Bool)
+    (args : Array String := #[]) :
     IO String := do
+  let runArgs := if allowDownload && Beam.Installation.ToolchainPolicy.releaseToolchainSupported toolchain then
+    #["run", "--install"]
+  else
+    #["run"]
+  let commandArgs := runArgs ++ #[toolchain, exe] ++ args
+  let command := "elan " ++ String.intercalate " " commandArgs.toList
   let out ← IO.Process.output {
     cmd := "elan"
-    args := #["run", toolchain, exe] ++ args
+    args := commandArgs
     env := #[("LEAN_SYSROOT", none)]
   }
   if out.exitCode != 0 then
     throw <| IO.userError <| String.intercalate "\n" [
       s!"failed to fingerprint Lean toolchain {toolchain}",
-      s!"command: elan run {toolchain} {exe} {String.intercalate " " args.toList}",
+      s!"command: {command}",
       "",
       "stdout:",
       if out.stdout.trimAscii.isEmpty then "(empty)" else out.stdout,
@@ -47,7 +54,7 @@ private def readRequiredToolchainCmdTrim (toolchain exe : String) (args : Array 
   let text := Beam.trimLine out.stdout
   if text.isEmpty then
     throw <| IO.userError
-      s!"failed to fingerprint Lean toolchain {toolchain}: `elan run {toolchain} {exe}` returned empty stdout"
+      s!"failed to fingerprint Lean toolchain {toolchain}: `{command}` returned empty stdout"
   pure text
 
 /-- A canonical selector must name the compiler that `lean --version` reports. -/
@@ -79,10 +86,10 @@ def fingerprintLeanInstallation (root : System.FilePath) : IO ToolchainFingerpri
     compilerRevision
   }
 
-def toolchainFingerprint (toolchain : String) : IO ToolchainFingerprint := do
+def toolchainFingerprint (toolchain : String) (allowDownload : Bool := false) : IO ToolchainFingerprint := do
   ensureElan
   let leanPrefix ← Beam.resolveExistingPath <| System.FilePath.mk
-    (← readRequiredToolchainCmdTrim toolchain "lean" #["--print-prefix"])
+    (← readRequiredToolchainCmdTrim toolchain "lean" allowDownload #["--print-prefix"])
   let fingerprint ← fingerprintLeanInstallation leanPrefix
   if let some expectedPrefix := expectedCanonicalLeanVersionPrefix? toolchain then
     unless fingerprint.leanVersion.startsWith expectedPrefix do

@@ -55,6 +55,7 @@ register_vibe_mcp=0
 register_agy_mcp=0
 mcp_toolset="full"
 install_all_validated=0
+add_to_current=0
 dont_ask=0
 toolchain_selection_explicit=0
 skill_selection_explicit=0
@@ -64,6 +65,8 @@ bin_writes_approved=0
 source_build_approved=0
 requested_toolchains=()
 requested_custom_toolchains=()
+added_toolchains=()
+added_custom_toolchains=()
 installed_skill_targets=()
 registered_mcp_targets=()
 manual_mcp_targets=()
@@ -71,9 +74,17 @@ approved_write_homes=()
 approved_write_home_count=0
 prepared_repo_toolchain=""
 prepared_frontend_prefix=""
+prepared_frontend_toolchain=""
+prepared_frontend_sdk=""
 prepared_selected_toolchains=()
 prepared_custom_toolchains=()
-prepared_release_line_toolchains=()
+prepared_download_toolchains=()
+prepared_local_toolchains=()
+prepared_active_toolchains=()
+prepared_active_identity=""
+track_active_installation=0
+validated_toolchains=()
+compatible_release_lines=()
 prepared_payload_id=""
 prepared_version_root=""
 prepared_source_commit=""
@@ -183,13 +194,16 @@ Usage:
 Installs the local beam command wrappers and self-contained runtime under:
   $install_root
 
-With no flags, an interactive install asks which Lean toolchains, Lean agent skills, and MCP
-clients to set up before showing the write plan. Press Enter through the setup prompts for the
-minimal runtime install:
+With no flags, an interactive install asks which Lean toolchains to build Beam for and which
+agent skills and MCP clients to set up. Press Enter to accept the suggested Lean versions.
+The installer provides:
   - $bin_home/lean-beam
   - $bin_home/lean-beam-search
   - $bin_home/lean-beam-mcp
-  - one prebuilt toolchain build for the repo-pinned Lean toolchain
+  - one Beam runtime per selected Lean version
+
+By default, Beam is built for compatible Lean versions already installed through Elan.
+Select an exact version to allow Elan to download its SDK if needed.
 
 With --dont-ask and no agent flags, this does not install agent skills.
 
@@ -197,11 +211,17 @@ Optional flags:
   --dont-ask    do not prompt before Beam-owned filesystem edits
   --don't-ask   alias for --dont-ask
   --yes         alias for --dont-ask
-  --toolchain    prebuild one validated or release-line-compatible Lean toolchain; may be repeated
+  --toolchain <name>
+                build and install Beam for an exact Lean toolchain, including RCs
+                and patches in supported release lines; may be repeated
   --custom-toolchain
-                prebuild and accept one explicit custom Lean toolchain; may be repeated
+                build and install Beam for an explicit custom Lean toolchain; may be repeated
+  --add-toolchain <version>
+                add an exact Lean version to the current Beam targets; may be repeated
+  --add-custom-toolchain <name>
+                add a linked Lean toolchain to the current Beam targets; may be repeated
   --all-validated
-                prebuild every exact validated Lean toolchain
+                build and install Beam for the versions listed by this checkout
   --codex       install bundled Lean skill into $codex_skills_home
   --claude      install bundled Lean skill into $claude_skills_home
   --pi          install bundled Lean skill into $pi_skills_home
@@ -242,7 +262,7 @@ Environment:
                         override the Claude Code user .claude.json path used by --claude-mcp
 
 Requirements:
-  elan must be on PATH so the installer can prebuild the selected Lean bundle(s)
+  elan must be on PATH so the installer can resolve the selected Lean toolchains
   custom toolchains must already be known to elan, for example through elan toolchain link
 EOF
 }
@@ -700,6 +720,19 @@ parse_args() {
         requested_custom_toolchains+=("$2")
         shift
         ;;
+      --add-toolchain|--add-custom-toolchain)
+        if [ "$#" -lt 2 ]; then
+          die "missing value for $1"
+        fi
+        toolchain_selection_explicit=1
+        add_to_current=1
+        if [ "$1" = "--add-toolchain" ]; then
+          added_toolchains+=("$2")
+        else
+          added_custom_toolchains+=("$2")
+        fi
+        shift
+        ;;
       --all-validated)
         toolchain_selection_explicit=1
         install_all_validated=1
@@ -928,6 +961,13 @@ canonical_release_line_for_toolchain() {
   return 1
 }
 
+normalize_release_toolchain() {
+  local version="${1#leanprover/lean4:}"
+  local toolchain="leanprover/lean4:v${version#v}"
+  canonical_release_line_for_toolchain "$toolchain" > /dev/null || return 1
+  printf '%s\n' "$toolchain"
+}
+
 toolchain_is_validated() {
   array_contains "$1" ${validated_toolchains[@]+"${validated_toolchains[@]}"}
 }
@@ -968,82 +1008,311 @@ validate_custom_toolchain_name() {
     die "custom Lean toolchain must not be empty"
   fi
   case "$toolchain" in
-    *[[:space:]]*)
-      die "custom Lean toolchain must not contain whitespace: $toolchain"
+    -*|.|..|*[[:space:][:cntrl:],]*|*\\*)
+      die "invalid custom Lean toolchain name: $toolchain"
       ;;
   esac
 }
 
-prompt_toolchain_selection() {
-  local repo_toolchain="$1"
-  local validated_toolchains=()
-  local compatible_release_lines=()
-  local selected=()
-  local custom_selected=()
-  local toolchain=""
-  local custom_toolchain=""
-  local reply=""
-  local token=""
-  local index=""
-  local ordinal=1
-
-  load_toolchain_policy
-  require_validated_toolchains_loaded
-
-  print_section "$style_blue" "Lean Toolchains"
-  printf 'Validated toolchains:\n' >&2
-  for toolchain in ${validated_toolchains[@]+"${validated_toolchains[@]}"}; do
-    if [ "$toolchain" = "$repo_toolchain" ]; then
-      printf '  %d) %s (default)\n' "$ordinal" "$toolchain" >&2
-    else
-      printf '  %d) %s\n' "$ordinal" "$toolchain" >&2
-    fi
-    ordinal=$((ordinal + 1))
-  done
-  printf 'Prebuild toolchains [Enter: %s; numbers, validated/compatible names, custom:<name>, or all]: ' "$repo_toolchain" >&2
-  IFS= read -r reply
-  reply="${reply//,/ }"
-  if [ -z "$reply" ]; then
-    requested_toolchains=("$repo_toolchain")
-    requested_custom_toolchains=()
-    install_all_validated=0
+# Inspect Elan's local SDK directories without resolving or running a toolchain.
+installed_toolchain_sdk() {
+  local encoded="${1//\//--}"
+  local sdk="${ELAN_HOME:-$HOME/.elan}/toolchains/${encoded//:/---}"
+  local suffix=""
+  if [ "${OS:-}" = "Windows_NT" ]; then
+    suffix=".exe"
+  fi
+  if [[ -f "$sdk/bin/lean$suffix" && -x "$sdk/bin/lean$suffix" &&
+        -f "$sdk/bin/lake$suffix" && -x "$sdk/bin/lake$suffix" ]]; then
+    printf '%s\n' "$sdk"
     return 0
   fi
-  for token in $reply; do
+  return 1
+}
+
+list_local_release_toolchains() {
+  local elan_dir="${ELAN_HOME:-$HOME/.elan}"
+  local prefix="leanprover--lean4---v"
+  local sdk=""
+  local version=""
+  local toolchain=""
+  for sdk in "$elan_dir"/toolchains/"$prefix"*; do
+    version="${sdk##*/}"
+    toolchain="leanprover/lean4:v${version#"$prefix"}"
+    if toolchain_is_validated_or_compatible "$toolchain" &&
+        installed_toolchain_sdk "$toolchain" > /dev/null; then
+      printf '%s\n' "$toolchain"
+    fi
+  done
+}
+
+sort_release_toolchains() {
+  # Sort numeric version fields descending, with stable first and newer RCs first.
+  awk '{ version = $0; sub(/^leanprover\/lean4:v/, "", version)
+    split(version, fields, /[.-]/)
+    rc = fields[4]; sub(/^rc/, "", rc)
+    print fields[1], fields[2], fields[3], (rc == "" ? 1 : 0), rc + 0, $0 }' |
+    LC_ALL=C sort -k1,1nr -k2,2nr -k3,3nr -k4,4nr -k5,5nr -k6,6 |
+    awk '!seen[$6]++ { print $6 }'
+}
+
+prepare_local_toolchains() {
+  local toolchain=""
+  load_toolchain_policy
+  require_validated_toolchains_loaded
+  prepared_local_toolchains=()
+  while IFS= read -r toolchain; do
+    prepared_local_toolchains+=("$toolchain")
+  done < <(list_local_release_toolchains | sort_release_toolchains)
+}
+
+active_runtime_directory() (
+  if [[ ! -e "$current_root" && ! -L "$current_root" ]]; then
+    return 0
+  fi
+  validate_install_root_marker
+  local root="" runtime="" payload=""
+  root="$(cd -P "$install_root" && pwd)" || return 1
+  if [ ! -L "$current_root" ] || ! runtime="$(cd -P "$current_root" && pwd)"; then
+    die "cannot resolve the current Beam installation at $current_root"
+  fi
+  payload="${runtime##*/}"
+  if [ "${runtime%/*}" != "$root/versions" ] || ! [[ "$payload" =~ ^[0-9a-f]{64}$ ]]; then
+    die "current Beam installation must name a generation under $root/versions"
+  fi
+  validate_runtime_payload_layout "$runtime"
+  printf '%s\n' "$runtime"
+)
+
+active_manifest_identity() {
+  local runtime="$1"
+  local hasher="" hash=""
+  hasher="$(hash_tool)" || return 1
+  if [ "$hasher" = shasum ]; then
+    hash="$(shasum -a 256 < "$runtime/manifest.json")" || return 1
+  else
+    hash="$(sha256sum < "$runtime/manifest.json")" || return 1
+  fi
+  printf '%s %s\n' "${runtime##*/}" "${hash%% *}"
+}
+
+read_active_manifest_targets() {
+  local runtime="$1"
+  local manifest="$runtime/manifest.json"
+  local payload="${runtime##*/}"
+  local toolchain="" sdk="" targets=""
+  if [ -x "$construction_tool" ] &&
+      targets="$("$construction_tool" manifest-targets "$manifest" "$payload" 2>/dev/null)"; then
+    printf '%s\n' "$targets"
+    return 0
+  fi
+  for toolchain in ${prepared_local_toolchains[@]+"${prepared_local_toolchains[@]}"}; do
+    if sdk="$(installed_toolchain_sdk "$toolchain")"; then
+      break
+    fi
+  done
+  if [ -z "$sdk" ]; then
+    printf 'Reading the active Beam manifest requires a local compatible Lean SDK or a built installer.\n' >&2
+    return 1
+  fi
+  # Interpret the same typed decoder on a cold checkout. Components imports only Lean.
+  # The manifest's dependency is already present in the source stream.
+  {
+    cat "$repo_root/Beam/Installation/Components.lean"
+    sed '/^import Beam\.Installation\.Components$/d' "$repo_root/Beam/Installation/Manifest.lean"
+    cat <<'LEAN'
+def main (args : List String) : IO Unit := do
+  let [path, payload] := args | throw <| IO.userError "expected manifest path and generation"
+  Beam.Installation.printInstallManifestTargets path payload
+LEAN
+  } | env -u LEAN_SYSROOT -u LEAN_PATH -u LEAN_SRC_PATH "$sdk/bin/lean" --run /dev/stdin "$manifest" "$payload"
+}
+
+active_install_snapshot() {
+  local runtime="" identity="" names=""
+  runtime="$(active_runtime_directory)" || return 1
+  [ -n "$runtime" ] || return 0
+  identity="$(active_manifest_identity "$runtime")" || return 1
+  names="$(read_active_manifest_targets "$runtime")" || return 1
+  if [ "$identity" != "$(active_manifest_identity "$runtime")" ] ||
+      [ "$runtime" != "$(active_runtime_directory)" ]; then
+    printf 'The active Beam installation changed while reading its manifest. Retry.\n' >&2
+    return 1
+  fi
+  printf '%s\n%s\n' "$identity" "$names"
+}
+
+prepare_active_installation() {
+  local snapshot="" name=""
+  prepared_active_toolchains=()
+  prepared_active_identity=""
+  track_active_installation=0
+  if [ "$add_to_current" -eq 0 ] && [ "$toolchain_selection_explicit" -eq 1 ]; then
+    return 0
+  fi
+  if ! snapshot="$(active_install_snapshot)"; then
+    if [ "$add_to_current" -eq 1 ]; then
+      die "cannot add toolchains without a valid current Beam installation record"
+    fi
+    printf 'Could not read the current Beam targets. Review the complete replacement list.\n' >&2
+    return 0
+  fi
+  track_active_installation=1
+  [ -n "$snapshot" ] || return 0
+  {
+    IFS= read -r prepared_active_identity
+    while IFS= read -r name; do
+      prepared_active_toolchains+=("$name")
+    done
+  } <<< "$snapshot"
+}
+
+verify_active_installation() {
+  [ "$track_active_installation" -eq 1 ] || return 0
+  local runtime="" identity=""
+  runtime="$(active_runtime_directory)" || die "the active Beam installation changed; retry the installer"
+  if [ -n "$runtime" ]; then
+    identity="$(active_manifest_identity "$runtime")" || die "cannot recheck the active Beam manifest"
+  fi
+  if [ "$identity" != "$prepared_active_identity" ]; then
+    die "the active Beam installation changed after toolchain selection; retry the installer"
+  fi
+}
+
+toolchain_can_be_retained() {
+  if canonical_release_line_for_toolchain "$1" > /dev/null && ! toolchain_is_validated_or_compatible "$1"; then
+    return 1
+  fi
+  installed_toolchain_sdk "$1" > /dev/null
+}
+
+parse_toolchain_choices() {
+  local choices=()
+  local toolchain=""
+  local custom_toolchain=""
+  local token=""
+  local index=""
+  selected=()
+  custom_selected=()
+  IFS=$' \t' read -r -a choices <<< "${1//,/ }"
+  if [ -z "${choices[*]-}" ]; then
+    return 0
+  fi
+  for token in ${choices[@]+"${choices[@]}"}; do
     case "$(normalize_choice "$token")" in
       all)
-        install_all_validated=1
+        for toolchain in ${default_toolchains[@]+"${default_toolchains[@]}"}; do
+          append_toolchain_by_policy "$toolchain"
+        done
         ;;
       custom:*)
         custom_toolchain="${token#*:}"
-        validate_custom_toolchain_name "$custom_toolchain"
+        if [ -z "$custom_toolchain" ]; then
+          printf 'Enter a name after custom:.\n' >&2
+          return 1
+        fi
         append_unique_custom_toolchain "$custom_toolchain"
         ;;
       *[!0-9]*)
-        if ! toolchain_is_validated_or_compatible "$token"; then
-          die "unsupported Lean toolchain selected for install: $token; use a canonical RC/patch from a compatible release line or custom:$token for an explicit local toolchain"
+        if ! toolchain="$(normalize_release_toolchain "$token")" ||
+            ! toolchain_is_validated_or_compatible "$toolchain"; then
+          printf 'Unsupported Lean version: %s. Enter a listed number or an exact supported version.\n' "$token" >&2
+          return 1
         fi
-        append_unique_selected_toolchain "$token"
+        append_unique_selected_toolchain "$toolchain"
         ;;
       *)
-        if [ "$token" -lt 1 ] || [ "$token" -gt "${#validated_toolchains[@]}" ]; then
-          die "toolchain selection out of range: $token"
+        if ! [[ "$token" =~ ^[1-9][0-9]{0,8}$ ]] || [ "$token" -gt "${#menu_toolchains[@]}" ]; then
+          printf 'No Lean version numbered %s.\n' "$token" >&2
+          return 1
         fi
         index=$((token - 1))
-        toolchain="${validated_toolchains[$index]}"
-        append_unique_selected_toolchain "$toolchain"
+        append_toolchain_by_policy "${menu_toolchains[$index]}"
         ;;
     esac
   done
-  if [ "$install_all_validated" -eq 1 ]; then
-    requested_toolchains=()
-  elif [ "${#selected[@]}" -gt 0 ]; then
-    requested_toolchains=(${selected[@]+"${selected[@]}"})
-  elif [ "${#custom_selected[@]}" -eq 0 ]; then
-    die "no Lean toolchains selected"
+}
+
+append_toolchain_by_policy() {
+  if toolchain_is_validated_or_compatible "$1"; then
+    append_unique_selected_toolchain "$1"
   else
-    requested_toolchains=()
+    append_unique_custom_toolchain "$1"
   fi
+}
+
+list_suggested_toolchains() {
+  local toolchain=""
+  for toolchain in ${prepared_local_toolchains[@]+"${prepared_local_toolchains[@]}"}; do
+    printf '%s\n' "$toolchain"
+  done
+  for toolchain in ${prepared_active_toolchains[@]+"${prepared_active_toolchains[@]}"}; do
+    if ! toolchain_is_validated_or_compatible "$toolchain" && toolchain_can_be_retained "$toolchain"; then
+      printf '%s\n' "$toolchain"
+    fi
+  done
+}
+
+prompt_toolchain_selection() {
+  local selected=()
+  local custom_selected=()
+  local default_toolchains=()
+  local menu_toolchains=()
+  local toolchain=""
+  local label=""
+  local reply=""
+
+  while IFS= read -r toolchain; do
+    default_toolchains+=("$toolchain")
+  done < <(list_suggested_toolchains)
+  if [ -z "${default_toolchains[*]-}" ]; then
+    default_toolchains=("$prepared_repo_toolchain")
+  fi
+  print_section "$style_blue" "Build and Install Beam"
+  printf 'Suggested Lean versions\n' >&2
+  while IFS= read -r toolchain; do
+    menu_toolchains+=("$toolchain")
+    if installed_toolchain_sdk "$toolchain" > /dev/null; then
+      label="installed"
+    elif toolchain_is_validated_or_compatible "$toolchain"; then
+      label="not installed - Elan will download"
+    else
+      label="not installed - link the SDK first"
+    fi
+    if array_contains "$toolchain" ${prepared_active_toolchains[@]+"${prepared_active_toolchains[@]}"}; then
+      label="$label, active in Beam"
+    fi
+    printf '  %2d  %s (%s)\n' "${#menu_toolchains[@]}" "${toolchain#leanprover/lean4:v}" "$label" >&2
+  done < <(
+    {
+      printf '%s\n' ${validated_toolchains[@]+"${validated_toolchains[@]}"} ${prepared_local_toolchains[@]+"${prepared_local_toolchains[@]}"}
+      for toolchain in ${prepared_active_toolchains[@]+"${prepared_active_toolchains[@]}"}; do
+        if toolchain_is_validated_or_compatible "$toolchain"; then
+          printf '%s\n' "$toolchain"
+        fi
+      done
+    } | sort_release_toolchains
+    for toolchain in ${prepared_active_toolchains[@]+"${prepared_active_toolchains[@]}"}; do
+      if ! canonical_release_line_for_toolchain "$toolchain" > /dev/null; then
+        printf '%s\n' "$toolchain"
+      fi
+    done
+  )
+  printf '\nFor a different set, enter numbers or exact versions (e.g. 2, 4.34.0).\n' >&2
+  printf 'Use custom:<name> to select a linked toolchain.\n' >&2
+  while true; do
+    if [ -n "${prepared_local_toolchains[*]-}" ] ||
+        installed_toolchain_sdk "${default_toolchains[0]}" > /dev/null; then
+      printf 'Build Beam for [Enter: installed versions]: ' >&2
+    else
+      printf 'Build Beam for [Enter: %s, download via Elan]: ' "${prepared_repo_toolchain#leanprover/lean4:v}" >&2
+    fi
+    IFS= read -r reply || die "no Lean toolchain selection received"
+    if parse_toolchain_choices "$reply"; then
+      break
+    fi
+  done
+  requested_toolchains=(${selected[@]+"${selected[@]}"})
   requested_custom_toolchains=(${custom_selected[@]+"${custom_selected[@]}"})
 }
 
@@ -1094,12 +1363,11 @@ prompt_skill_selection() {
 }
 
 maybe_prompt_interactive_choices() {
-  local repo_toolchain="$1"
   if [ "$dont_ask" -eq 1 ] || [ ! -t 0 ]; then
     return 0
   fi
   if [ "$toolchain_selection_explicit" -eq 0 ]; then
-    prompt_toolchain_selection "$repo_toolchain"
+    prompt_toolchain_selection
   fi
   if [ "$skill_selection_explicit" -eq 0 ]; then
     prompt_skill_selection
@@ -1110,73 +1378,99 @@ maybe_prompt_interactive_choices() {
 }
 
 resolve_prepared_toolchain_selection() {
-  local repo_toolchain="$1"
-  local validated_toolchains=()
-  local compatible_release_lines=()
   local selected=()
   local custom_selected=()
-  local toolchain=""
+  local download_candidates=()
+  local toolchain="" input=""
+  local exact_inputs=()
+  local custom_inputs=()
 
+  if [ "$add_to_current" -eq 1 ]; then
+    for toolchain in ${prepared_active_toolchains[@]+"${prepared_active_toolchains[@]}"}; do
+      if ! toolchain_can_be_retained "$toolchain"; then
+        die "cannot keep active Lean target $toolchain; restore its supported SDK or choose a complete replacement set with --toolchain"
+      fi
+      append_toolchain_by_policy "$toolchain"
+    done
+    exact_inputs=(${added_toolchains[@]+"${added_toolchains[@]}"})
+    custom_inputs=(${added_custom_toolchains[@]+"${added_custom_toolchains[@]}"})
+  elif [ "$install_all_validated" -eq 1 ]; then
+    exact_inputs=(${validated_toolchains[@]+"${validated_toolchains[@]}"})
+    custom_inputs=(${requested_custom_toolchains[@]+"${requested_custom_toolchains[@]}"})
+  elif [ "${#requested_toolchains[@]}" -gt 0 ] || [ "${#requested_custom_toolchains[@]}" -gt 0 ]; then
+    exact_inputs=(${requested_toolchains[@]+"${requested_toolchains[@]}"})
+    custom_inputs=(${requested_custom_toolchains[@]+"${requested_custom_toolchains[@]}"})
+  else
+    while IFS= read -r toolchain; do
+      append_toolchain_by_policy "$toolchain"
+    done < <(list_suggested_toolchains)
+    if [ -z "${selected[*]-}" ] && [ -z "${custom_selected[*]-}" ]; then
+      exact_inputs=("$prepared_repo_toolchain")
+    fi
+  fi
+
+  for input in ${exact_inputs[@]+"${exact_inputs[@]}"}; do
+    if ! toolchain="$(normalize_release_toolchain "$input")" ||
+        ! toolchain_is_validated_or_compatible "$toolchain"; then
+      die "unsupported Lean toolchain requested for install: $input"
+    fi
+    append_unique_selected_toolchain "$toolchain"
+    if ! array_contains "$toolchain" ${prepared_active_toolchains[@]+"${prepared_active_toolchains[@]}"} ||
+        [ "$add_to_current" -eq 0 ]; then
+      download_candidates+=("$toolchain")
+    fi
+  done
+  for toolchain in ${custom_inputs[@]+"${custom_inputs[@]}"}; do
+    validate_custom_toolchain_name "$toolchain"
+    if [ "$add_to_current" -eq 1 ] && ! installed_toolchain_sdk "$toolchain" > /dev/null; then
+      die "cannot add custom Lean target $toolchain; link or install it locally first"
+    fi
+    append_toolchain_by_policy "$toolchain"
+  done
+
+  prepared_selected_toolchains=(${selected[@]+"${selected[@]}"} ${custom_selected[@]+"${custom_selected[@]}"})
+  prepared_custom_toolchains=(${custom_selected[@]+"${custom_selected[@]}"})
+  prepared_download_toolchains=()
+  for toolchain in ${download_candidates[@]+"${download_candidates[@]}"}; do
+    if ! installed_toolchain_sdk "$toolchain" > /dev/null &&
+        ! array_contains "$toolchain" ${prepared_download_toolchains[@]+"${prepared_download_toolchains[@]}"}; then
+      prepared_download_toolchains+=("$toolchain")
+    fi
+  done
+}
+
+validate_toolchain_flags() {
+  if [ "$add_to_current" -eq 1 ] &&
+      { [ "$install_all_validated" -eq 1 ] ||
+        [ "${#requested_toolchains[@]}" -gt 0 ] ||
+        [ "${#requested_custom_toolchains[@]}" -gt 0 ]; }; then
+    die "cannot combine --add-toolchain or --add-custom-toolchain with replacement toolchain flags"
+  fi
   if [ "$install_all_validated" -eq 1 ] && [ "${#requested_toolchains[@]}" -gt 0 ]; then
     die "cannot combine --all-validated with --toolchain"
   fi
+}
 
-  load_toolchain_policy
-  require_validated_toolchains_loaded
-
-  if [ "$install_all_validated" -eq 1 ]; then
-    selected=(${validated_toolchains[@]+"${validated_toolchains[@]}"})
-  elif [ "${#requested_toolchains[@]}" -gt 0 ]; then
-    for toolchain in ${requested_toolchains[@]+"${requested_toolchains[@]}"}; do
-      if ! toolchain_is_validated_or_compatible "$toolchain"; then
-        die "unsupported Lean toolchain requested for install: $toolchain"
-      fi
-      append_unique_selected_toolchain "$toolchain"
-    done
-  elif [ "${#requested_custom_toolchains[@]}" -gt 0 ]; then
-    for toolchain in ${requested_custom_toolchains[@]+"${requested_custom_toolchains[@]}"}; do
-      if toolchain_is_validated_or_compatible "$toolchain"; then
-        append_unique_selected_toolchain "$toolchain"
-      fi
-    done
-  else
-    if ! array_contains "$repo_toolchain" ${validated_toolchains[@]+"${validated_toolchains[@]}"}; then
-      die "pinned Lean toolchain is not in validated-lean-toolchains: $repo_toolchain"
-    fi
-    selected=("$repo_toolchain")
+prepare_frontend_toolchain() {
+  local toolchain=""
+  prepared_frontend_toolchain="$prepared_repo_toolchain"
+  if prepared_frontend_sdk="$(installed_toolchain_sdk "$prepared_frontend_toolchain")"; then
+    return 0
   fi
-
-  for toolchain in ${requested_custom_toolchains[@]+"${requested_custom_toolchains[@]}"}; do
-    validate_custom_toolchain_name "$toolchain"
-    if toolchain_is_validated_or_compatible "$toolchain"; then
-      continue
+  for toolchain in ${prepared_local_toolchains[@]+"${prepared_local_toolchains[@]}"}; do
+    if prepared_frontend_sdk="$(installed_toolchain_sdk "$toolchain")"; then
+      prepared_frontend_toolchain="$toolchain"
+      return 0
     fi
-    append_unique_custom_toolchain "$toolchain"
   done
-
-  if [ "${#selected[@]}" -eq 0 ] && [ "${#custom_selected[@]}" -eq 0 ]; then
-    die "no Lean toolchains selected"
+  if [ -n "${prepared_local_toolchains[*]-}" ]; then
+    die "the local Lean SDK is no longer available; restore it and retry"
   fi
-
-  prepared_selected_toolchains=()
-  for toolchain in ${selected[@]+"${selected[@]}"}; do
-    prepared_selected_toolchains+=("$toolchain")
-  done
-  for toolchain in ${custom_selected[@]+"${custom_selected[@]}"}; do
-    if [ "${#prepared_selected_toolchains[@]}" -eq 0 ] \
-      || ! array_contains "$toolchain" ${prepared_selected_toolchains[@]+"${prepared_selected_toolchains[@]}"}; then
-      prepared_selected_toolchains+=("$toolchain")
-    fi
-  done
-  prepared_custom_toolchains=(${custom_selected[@]+"${custom_selected[@]}"})
-  prepared_release_line_toolchains=()
-  for toolchain in ${prepared_selected_toolchains[@]+"${prepared_selected_toolchains[@]}"}; do
-    if ! array_contains "$toolchain" ${prepared_custom_toolchains[@]+"${prepared_custom_toolchains[@]}"} \
-      && ! toolchain_is_validated "$toolchain" \
-      && toolchain_is_release_line_compatible "$toolchain"; then
-      prepared_release_line_toolchains+=("$toolchain")
-    fi
-  done
+  if [ -n "${prepared_download_toolchains[*]-}" ]; then
+    prepared_frontend_toolchain="${prepared_download_toolchains[0]}"
+  elif [ "$add_to_current" -eq 1 ]; then
+    die "adding toolchains requires an installed compatible Lean SDK to build the Beam commands"
+  fi
 }
 
 runtime_artifacts_ready() {
@@ -1188,22 +1482,21 @@ runtime_artifacts_ready() {
 }
 
 print_install_plan() {
-  local toolchain=""
-  local display_toolchain=""
   print_section "$style_blue" "Install Plan"
   print_field "runtime" "$install_root"
   print_field "commands" "$bin_home/{lean-beam,lean-beam-search,lean-beam-mcp}"
-  if [ "${#prepared_selected_toolchains[@]}" -gt 0 ]; then
-    local first_toolchain=1
-    for toolchain in ${prepared_selected_toolchains[@]+"${prepared_selected_toolchains[@]}"}; do
-      display_toolchain="$(display_prepared_toolchain "$toolchain")"
-      if [ "$first_toolchain" -eq 1 ]; then
-        print_field "toolchains" "$display_toolchain"
-        first_toolchain=0
-      else
-        print_field "" "$display_toolchain"
-      fi
-    done
+  print_toolchain_list "build Beam for" ${prepared_selected_toolchains[@]+"${prepared_selected_toolchains[@]}"}
+  if [ "$add_to_current" -eq 1 ]; then
+    print_field "target set" "keep active targets and add the requested toolchains"
+  else
+    print_field "target set" "these toolchains replace the previous selection"
+  fi
+  if [ -n "${prepared_download_toolchains[*]-}" ]; then
+    print_toolchain_list "Elan will download" ${prepared_download_toolchains[@]+"${prepared_download_toolchains[@]}"}
+  fi
+  if [ -z "$prepared_frontend_sdk" ] &&
+      ! array_contains "$prepared_frontend_toolchain" ${prepared_download_toolchains[@]+"${prepared_download_toolchains[@]}"}; then
+    print_field "Elan will download" "$prepared_frontend_toolchain (to build the Beam commands)"
   fi
   if [ "$install_codex_skills" -eq 0 ] && [ "$install_claude_skills" -eq 0 ] \
     && [ "$install_pi_skills" -eq 0 ] && [ "$install_opencode_skills" -eq 0 ] \
@@ -1311,7 +1604,10 @@ validate_runtime_version_for_reuse() {
 ensure_runtime_artifacts() {
   confirm_path_edit "build Beam runtime artifacts in the source checkout" "$repo_root/.lake/build"
   echo "building beam runtime artifacts" >&2
-  prepared_frontend_prefix="$(env -u LEAN_SYSROOT elan run --install "$prepared_repo_toolchain" lean --print-prefix)"
+  prepared_frontend_prefix="$prepared_frontend_sdk"
+  if [ -z "$prepared_frontend_prefix" ]; then
+    prepared_frontend_prefix="$(env -u LEAN_SYSROOT elan run --install "$prepared_frontend_toolchain" lean --print-prefix)"
+  fi
   prepared_frontend_prefix="$(cd -P "$prepared_frontend_prefix" && pwd)"
   (
     cd "$repo_root"
@@ -1524,16 +1820,28 @@ prepare_install_environment() {
   require_elan
   prepared_repo_toolchain="$(awk 'NR==1 {print $1}' "$repo_root/lean-toolchain")"
   require_repo_toolchain "$prepared_repo_toolchain"
-  maybe_prompt_interactive_choices "$prepared_repo_toolchain"
-  resolve_prepared_toolchain_selection "$prepared_repo_toolchain"
-  print_install_plan
+  validate_toolchain_flags
+  prepare_local_toolchains
+  if ! array_contains "$prepared_repo_toolchain" ${validated_toolchains[@]+"${validated_toolchains[@]}"}; then
+    die "pinned Lean toolchain is not in validated-lean-toolchains: $prepared_repo_toolchain"
+  fi
+  prepare_active_installation
+  maybe_prompt_interactive_choices
+  show_toolchain_plan
   approve_requested_writes
   ensure_install_root_ready
   acquire_install_lock
+  verify_active_installation
   ensure_runtime_artifacts
   plan_agy_mcp_registration
   ensure_dir_for_install "$bin_home" "bin home"
   ensure_dir_for_install "$versions_root" "versions root"
+}
+
+show_toolchain_plan() {
+  resolve_prepared_toolchain_selection
+  prepare_frontend_toolchain
+  print_install_plan
 }
 
 prepare_install_version() {
@@ -1545,7 +1853,8 @@ prepare_install_version() {
     source_commit_arg="$prepared_source_commit"
   fi
   confirm_path_edit "construct complete target runtimes in staging" "$staging_root"
-  prepared_payload_id="$("$construction_tool" construct "$repo_root" "$prepared_frontend_prefix" "$staging_root" \
+  prepared_payload_id="$(BEAM_INSTALL_DOWNLOAD_TOOLCHAINS="$(printf '%s\n' ${prepared_download_toolchains[@]+"${prepared_download_toolchains[@]}"})" \
+    "$construction_tool" construct "$repo_root" "$prepared_frontend_prefix" "$staging_root" \
     "$source_commit_arg" ${prepared_selected_toolchains[@]+"${prepared_selected_toolchains[@]}"})"
   if [[ ! "$prepared_payload_id" =~ ^[0-9a-f]{64}$ ]]; then
     die "construction tool did not return an installation generation"
@@ -1618,20 +1927,20 @@ display_prepared_toolchain() {
   local toolchain="$1"
   if array_contains "$toolchain" ${prepared_custom_toolchains[@]+"${prepared_custom_toolchains[@]}"}; then
     printf '%s (custom)\n' "$toolchain"
-  elif array_contains "$toolchain" ${prepared_release_line_toolchains[@]+"${prepared_release_line_toolchains[@]}"}; then
-    printf '%s (release-line compatible)\n' "$toolchain"
   else
     printf '%s\n' "$toolchain"
   fi
 }
 
-print_prebuilt_toolchain_summary() {
+print_toolchain_list() {
+  local label="$1"
+  shift
   local toolchain=""
   if [ "$#" -eq 0 ]; then
-    print_field "prebuilt toolchains" "none"
+    print_field "$label" "none"
     return 0
   fi
-  print_field "prebuilt toolchains" "$(display_prepared_toolchain "$1")"
+  print_field "$label" "$(display_prepared_toolchain "$1")"
   shift
   for toolchain in "$@"; do
     print_field "" "$(display_prepared_toolchain "$toolchain")"
@@ -1852,7 +2161,7 @@ print_install_summary() {
   print_section "$style_green" "Install Complete"
   print_field "commands" "$bin_home/{lean-beam,lean-beam-search,lean-beam-mcp}"
   print_field "runtime" "$current_root"
-  print_prebuilt_toolchain_summary "$@"
+  print_toolchain_list "Beam installed for" "$@"
   print_field "shell PATH" "$(install_path_status)"
   print_agent_setup_summary
   print_manual_mcp_steps
@@ -1869,6 +2178,7 @@ main() {
   prepare_install_version "$active_staging_root"
   active_staging_root=""
 
+  verify_active_installation
   publish_runtime "$prepared_version_root"
   register_requested_mcp_servers
   install_requested_skills

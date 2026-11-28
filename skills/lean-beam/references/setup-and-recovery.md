@@ -34,7 +34,7 @@ link does not retarget a running process.
 
 Optional online references: the
 [setup guide](https://github.com/leanprover/lean-beam/blob/main/docs/SETUP.md) and
-[toolchain selection](https://github.com/leanprover/lean-beam/blob/main/docs/SETUP.md#validated-and-compatible-toolchains).
+[toolchain selection](https://github.com/leanprover/lean-beam/blob/main/docs/SETUP.md#choose-lean-versions).
 
 ## Toolchain Selection
 
