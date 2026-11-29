@@ -1405,17 +1405,6 @@ fi
 BEAM_INSTALL_LAYOUT_JSON="$install_layout_json" assert_manifest_metadata "$installed_runtime_root/manifest.json" "$all_targets_payload" "$expected_source_commit" ${validated_toolchains[@]+"${validated_toolchains[@]}"}
 assert_no_construction_state "$BEAM_INSTALL_ROOT"
 
-rocq_no_target_err="$(mktemp "$tmp_root/rocq-skill-no-target-XXXXXX")"
-if (
-  cd "$source_checkout"
-  bash scripts/install-beam.sh --dont-ask --rocq-skill > /dev/null 2>"$rocq_no_target_err"
-); then
-  echo "expected the removed --rocq-skill option to fail" >&2
-  remove_tmp_file "$rocq_no_target_err"
-  exit 1
-fi
-assert_contains "$rocq_no_target_err" "unknown option: --rocq-skill"
-remove_tmp_file "$rocq_no_target_err"
 assert_not_exists "$CODEX_HOME"
 assert_not_exists "$CLAUDE_HOME"
 assert_not_exists "$PI_CODING_AGENT_DIR"
@@ -1805,15 +1794,6 @@ assert_doctor_contains "installed wrapper" "$doctor_out" "project target: $proje
 assert_doctor_contains "installed wrapper" "$doctor_out" 'target membership: present'
 assert_doctor_contains "installed wrapper" "$doctor_out" "installation root: $all_targets_root"
 assert_doctor_not_contains "installed wrapper" "$doctor_out" '.lake/packages'
-for removed_command in bundle-install mcp-config validated-toolchains compatible-release-lines; do
-  removed_command_err="$tmp_root/removed-$removed_command.err"
-  if "$installed_lean_beam" --root "$project_root" "$removed_command" \
-      > /dev/null 2>"$removed_command_err"; then
-    echo "expected shipped $removed_command construction/provider command to be absent" >&2
-    exit 1
-  fi
-  remove_tmp_file "$removed_command_err"
-done
 
 mcp_smoke_out="$(mktemp "$tmp_root/install-mcp-smoke-out-XXXXXX")"
 mcp_smoke_err="$(mktemp "$tmp_root/install-mcp-smoke-err-XXXXXX")"

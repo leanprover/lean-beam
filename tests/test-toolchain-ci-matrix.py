@@ -49,17 +49,17 @@ class ToolchainCiMatrixTest(unittest.TestCase):
         finally:
             path.write_text(original)
 
-    def run_generator(self, expected_error=None, cwd=None, root=None):
+    def run_generator(self, expected_error=None, cwd=None, root=None, args=(), parse_json=True):
         root = root or self.root
         result = subprocess.run(
-            [sys.executable, str(root / "scripts/ci-toolchains.py")],
+            [sys.executable, str(root / "scripts/ci-toolchains.py"), *args],
             cwd=cwd or self.root, capture_output=True, text=True, check=False,
         )
         if expected_error is None:
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertEqual(result.stderr, "")
             self.assertEqual(len(result.stdout.splitlines()), 1)
-            return json.loads(result.stdout)
+            return json.loads(result.stdout) if parse_json else result.stdout.strip()
         else:
             self.assertNotEqual(result.returncode, 0)
             self.assertIn(expected_error, result.stderr)
@@ -172,6 +172,43 @@ class ToolchainCiMatrixTest(unittest.TestCase):
     def test_missing_registry_is_reported_without_matrix(self):
         (self.root / "validated-lean-toolchains").unlink()
         self.run_generator("validated-lean-toolchains")
+
+    def test_oldest_other_and_construction_pair_ignore_registry_order(self):
+        oldest = "leanprover/lean4:v99.0.10"
+        middle = "leanprover/lean4:v99.1.2"
+        newest = "leanprover/lean4:v99.10.0-rc1"
+        (self.root / "compatible-lean-release-lines").write_text(
+            "leanprover/lean4:v99.0\nleanprover/lean4:v99.1\nleanprover/lean4:v99.10\n"
+        )
+        (self.root / "lean-toolchain").write_text(newest + "\n")
+        for order in [
+            [newest, middle, oldest],
+            [oldest, newest, middle],
+            [middle, oldest, newest],
+        ]:
+            with self.subTest(order=order):
+                (self.root / "validated-lean-toolchains").write_text("\n".join(order) + "\n")
+                self.assertEqual(
+                    self.run_generator(args=("--oldest-other",), parse_json=False),
+                    oldest,
+                )
+                self.assertEqual(
+                    self.run_generator(args=("--construction-pair",)),
+                    [oldest, newest],
+                )
+
+    def test_oldest_other_rejects_single_pinned_registry(self):
+        (self.root / "validated-lean-toolchains").write_text(self.pinned + "\n")
+        (self.root / "compatible-lean-release-lines").write_text("leanprover/lean4:v99.2\n")
+        self.run_generator(
+            "distinct from the pinned default",
+            args=("--oldest-other",),
+            parse_json=False,
+        )
+        self.run_generator(
+            "distinct from the pinned default",
+            args=("--construction-pair",),
+        )
 
 
 if __name__ == "__main__":

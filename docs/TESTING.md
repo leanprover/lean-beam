@@ -242,11 +242,12 @@ Current Beam coverage includes:
   [tests/test-install-lock.sh](../tests/test-install-lock.sh) covers shell installer exit statuses,
   lock and staging cleanup failures, preserved contents, and success reporting after lock release.
   The installer suite also runs [tests/test-installation-construction-native.py](../tests/test-installation-construction-native.py):
-  two cache-disabled two-target constructions for the independent rebuild comparison, followed by
-  fixture-owned Lake cache reuse for legacy-state and later-target failure cases.
+  two cache-disabled two-target constructions for the independent rebuild comparison, followed by a
+  fixture-owned Lake cache populated and reused across the legacy-state, later-target failure, and
+  additive-update cases.
   The cache stays inside the fixture's temporary root. Compiler qualification, installed hashes,
   immutable generation reuse, and failure publication checks remain active; retained artifacts
-  are rehashed after the warm and failure cases and must have independent inodes.
+  are rehashed after the warm, failure, and additive-reuse cases and must have independent inodes.
 - MCP protocol-family selection, projection, modern and legacy stdio, HTTP bridge, installed smoke, released
   official-client interoperability, and external legacy/modern conformance coverage
 
@@ -853,10 +854,11 @@ The Python construction timings use a monotonic clock and report seconds to thre
 phase-level observations rather than precision benchmarks.
 
 The installer also labels each real two-target installation attempt: two independent cache-disabled
-constructions, fixture-cache population, and the later build/qualification failure cases. These
-times cover the installer invocation, including source builds and qualification. They are nested
-inside the outer construction-test timing, so do not add both levels when calculating suite totals.
-Use these phase boundaries to investigate repeated setup before changing cache or isolation policy.
+constructions, the later build/qualification failure cases, and the fixture-cached additive-update
+cases. These times cover the installer invocation, including source builds and qualification. They
+are nested inside the outer construction-test timing, so do not add both levels when calculating
+suite totals. Use these phase boundaries to investigate repeated setup before changing cache or
+isolation policy.
 
 Linux retains the separate parallel jobs and the exact toolchain compatibility matrix in both
 modes. The combined macOS job runs toolchain qualification once at the repository-pinned Lean

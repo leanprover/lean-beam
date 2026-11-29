@@ -3,9 +3,11 @@
 # Released under Apache 2.0 license as described in the file LICENSE.
 """Exercise real two-target standalone construction against a private home, install root, and elan home.
 
-Requires the exact targets below in the host elan home. Never writes outside its own temporary root
-except the checkout's `.lake` build output, as any installer run does. Keep two cache-disabled
-constructions for the independent rebuild check before using a fixture-owned cache in later cases."""
+Requires the oldest non-pinned and pinned targets from `scripts/ci-toolchains.py --construction-pair`
+in the host elan home. Never writes outside its own temporary root except the checkout's `.lake`
+build output, as any installer run does. Keep two cache-disabled constructions for the independent
+rebuild check before populating and reusing a fixture-owned cache across the later failure-fence and
+additive-update cases."""
 
 import hashlib
 import json
@@ -14,15 +16,22 @@ from pathlib import Path
 import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parent.parent
+targets = json.loads(
+    subprocess.check_output(
+        [sys.executable, str(ROOT / "scripts/ci-toolchains.py"), "--construction-pair"],
+        text=True,
+    )
+)
+assert len(targets) == 2 and targets[0] != targets[1], targets
 validation = Path(tempfile.mkdtemp(prefix="beam-construction-native-")).resolve()
 host_elan = Path(os.environ.get("ELAN_HOME") or Path.home() / ".elan").resolve()
 fixture_elan = validation / "construction-elan"
 (fixture_elan / "toolchains").mkdir(parents=True)
-targets = ["leanprover/lean4:v4.34.1", "leanprover/lean4:v4.37.0-rc1"]
 for selector in targets:
     name = selector.replace("/", "--").replace(":", "---")
     source = host_elan / "toolchains" / name
@@ -141,8 +150,9 @@ assert (install_root / "current").resolve() == generation
 assert record_path.read_bytes() == record_bytes
 print("additive preflight preserved the active generation and refused invalid or missing targets", flush=True)
 
-# Both constructions above are cache-disabled. Later cases share only this owned fixture cache,
-# leaving the independent rebuild comparison and the host SDK caches untouched.
+# Both constructions above are cache-disabled. Later failure-fence and additive-update cases
+# populate and share only this owned fixture cache, leaving the independent rebuild comparison and
+# host SDK caches untouched.
 fixture_cache = validation / "lake-cache"
 fixture_cache.mkdir()
 assert not list(fixture_cache.iterdir())
@@ -154,12 +164,6 @@ legacy = install_root / "state/install-bundles/linux-x86_64/legacy-entry"
 legacy.mkdir(parents=True)
 (legacy / "sentinel").write_text("earlier construction cache")
 legacy_before = sorted(str(path.relative_to(install_root)) for path in (install_root / "state").rglob("*"))
-install("populate fixture cache", *options)
-assert any(path.is_file() for path in fixture_cache.rglob("*")), "fixture cache was not populated"
-assert (install_root / "current").resolve() == generation
-assert (legacy / "sentinel").read_text() == "earlier construction cache"
-assert sorted(str(path.relative_to(install_root)) for path in (install_root / "state").rglob("*")) == legacy_before
-print("reinstall left an earlier construction cache untouched and wrote nothing new", flush=True)
 
 missing_name = "construction-missing"
 failed = install("reject missing later target (fixture cache)",
@@ -218,22 +222,25 @@ assert len(list((install_root / "versions").iterdir())) == 1
 assert not list(install_root.glob(".staging-*")), "failed qualification retained a staging tree"
 print("staged-plugin qualification failure on a later target preserved publication", flush=True)
 
-# Warm construction and failed qualification must not mutate the immutable installed generation,
-# including through cache-linked build outputs.
-for artifact in record["artifacts"]:
-    path = generation / artifact["destination"]
-    assert not path.is_symlink() and path.stat().st_nlink == 1, path
-    assert hashlib.sha256(path.read_bytes()).hexdigest() == artifact["hash"], path
-
 install("select a single toolchain for an additive update", "--toolchain", targets[0])
 single = (install_root / "current").resolve()
 single_record = (single / "manifest.json").read_bytes()
 assert single != generation
-install("add the RC to the active toolchain set", "--add-toolchain", targets[1].split(":v", 1)[1])
+install("add the pinned toolchain to the active toolchain set", "--add-toolchain", targets[1].split(":v", 1)[1])
 assert (install_root / "current").resolve() == generation
 assert record_path.read_bytes() == record_bytes
 assert (single / "manifest.json").read_bytes() == single_record
-print("adding the RC preserved the active stable target and reused the verified complete generation", flush=True)
+assert any(path.is_file() for path in fixture_cache.rglob("*")), "fixture cache was not populated"
+assert (legacy / "sentinel").read_text() == "earlier construction cache"
+assert sorted(str(path.relative_to(install_root)) for path in (install_root / "state").rglob("*")) == legacy_before
+print("adding the pinned toolchain reused the verified complete generation and left legacy state untouched", flush=True)
+
+# Warm construction, failed qualification, and additive reuse must not mutate the immutable
+# installed generation, including through cache-linked build outputs.
+for artifact in record["artifacts"]:
+    path = generation / artifact["destination"]
+    assert not path.is_symlink() and path.stat().st_nlink == 1, path
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == artifact["hash"], path
 
 # The relinked SDK reports the same compiler revision. The canonical command is still different.
 custom = "construction-dev"
