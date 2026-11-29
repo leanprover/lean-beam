@@ -313,11 +313,17 @@ private def withDiagnosticOmissions (response : Json) (omitted : Nat) : Json := 
       error.setObjVal! "data" (data.setObjVal! "lean-beam/output" output)
   return response
 
-/-- Strip non-empty `diagnostics.items` from a sync/save payload and record the exact count in
-`diagnostics.omitted` so a committed save/close-save receipt can still fit inside its pre-reserved
-output budget under stdout backpressure instead of degrading to bare `outputLimit`. -/
+private def jsonObjField? (obj : Json) (field : String) : Option Json :=
+  match obj.getObjVal? field with
+  | .ok value@(.obj _) => some value
+  | _ => none
+
+/-- Strip non-empty `diagnostics.items` from a `lean_save` / `lean_close_save` payload (committed,
+refused, or post-commit failure) and record the exact count in `diagnostics.omitted` so the full
+typed receipt can fit inside its pre-reserved output slot under stdout backpressure. Plain
+`lean_sync` / `lean_refresh` responses are intentionally left untouched. -/
 private def compactSyncDiagnosticsField? (obj : Json) : Option Json := do
-  let diagnostics@(.obj _) ← (obj.getObjVal? "diagnostics").toOption
+  let diagnostics ← jsonObjField? obj "diagnostics"
   let items ← (diagnostics.getObjValAs? (Array Json) "items").toOption
   if items.isEmpty then none
   let existingOmitted := (diagnostics.getObjValAs? Nat "omitted").toOption.getD 0
@@ -329,13 +335,12 @@ private def compactSyncDiagnosticsField? (obj : Json) : Option Json := do
 
 private def compactNestedObjectField? (field : String) (f : Json → Option Json) (obj : Json) :
     Option Json := do
-  let child@(.obj _) ← (obj.getObjVal? field).toOption
+  let child ← jsonObjField? obj field
   let updated ← f child
   pure <| obj.setObjVal! field updated
 
-private def compactStructuredSyncDiagnostics? (structured : Json) : Option Json :=
-  compactSyncDiagnosticsField? structured
-    <|> compactNestedObjectField? "sync" compactSyncDiagnosticsField? structured
+private def compactStructuredSaveReceipt? (structured : Json) : Option Json :=
+  compactNestedObjectField? "sync" compactSyncDiagnosticsField? structured
     <|> compactNestedObjectField? "saved"
           (compactNestedObjectField? "sync" compactSyncDiagnosticsField?) structured
     <|> compactNestedObjectField? "data"
@@ -345,10 +350,10 @@ private def compactStructuredSyncDiagnostics? (structured : Json) : Option Json 
               <|> compactNestedObjectField? "sync" compactSyncDiagnosticsField? data)
           structured
 
-private def compactSyncDiagnosticsResponse? (response : Json) : Option Json := do
-  let result@(.obj _) ← (response.getObjVal? "result").toOption
-  let structured@(.obj _) ← (result.getObjVal? "structuredContent").toOption
-  let compactedStructured ← compactStructuredSyncDiagnostics? structured
+private def compactSaveReceiptResponse? (response : Json) : Option Json := do
+  let result ← jsonObjField? response "result"
+  let structured ← jsonObjField? result "structuredContent"
+  let compactedStructured ← compactStructuredSaveReceipt? structured
   let textContent := Json.arr #[Json.mkObj [
     ("type", toJson "text"),
     ("text", toJson (Beam.orderedJsonCompact compactedStructured))
@@ -359,13 +364,47 @@ private def compactSyncDiagnosticsResponse? (response : Json) : Option Json := d
       |>.setObjVal! "content" textContent
   pure <| response.setObjVal! "result" compactedResult
 
+/-- Extract bounded scalar evidence (`version`, `source_hash`, optional `closed`) from a committed
+save/close-save receipt so even a very long-path receipt that exceeds its 16 KiB pre-reserved slot
+under stdout saturation still delivers minimal checkpoint confirmation instead of bare `outputLimit`. -/
+private def committedSaveEvidence? (structured : Json) : Option (Nat × String × Option Bool) :=
+  let extract (saved : Json) (closed? : Option Bool) : Option (Nat × String × Option Bool) := do
+    let version ← (saved.getObjValAs? Nat "version").toOption
+    let sourceHash ← (saved.getObjValAs? String "source_hash").toOption
+    pure (version, sourceHash, closed?)
+  let topClosed? := (structured.getObjValAs? Bool "closed").toOption
+  extract structured none
+    <|> (jsonObjField? structured "saved" >>= fun saved => extract saved topClosed?)
+    <|> (jsonObjField? structured "data" >>= fun data =>
+          let dataClosed? := (data.getObjValAs? Bool "closed").toOption
+          jsonObjField? data "saved" >>= fun saved => extract saved dataClosed?)
+
+private def minimalCommittedSaveOutputLimit? (id : Json) (response : Json) : Option Json := do
+  let result ← jsonObjField? response "result"
+  let structured ← jsonObjField? result "structuredContent"
+  let (version, sourceHash, closed?) ← committedSaveEvidence? structured
+  let fields : List (String × Json) :=
+    [
+      ("operation_may_have_completed", toJson true),
+      ("committed", toJson true),
+      ("version", toJson version),
+      ("source_hash", toJson sourceHash)
+    ] ++
+    match closed? with
+    | some closed => [("closed", toJson closed)]
+    | none => []
+  pure <| errorResponse id { RpcError.outputLimit with data? := some (Json.mkObj fields) }
+
 private def respondWithinLimit (slot : Beam.Mcp.StdioOutput.Slot) (id : Json)
     (response : Json) : IO Unit := do
   match ← slot.respond (withDiagnosticOmissions response) (outgoingJsonLabel response) with
   | .ok () => pure ()
   | .error _ =>
-      if let some compact := compactSyncDiagnosticsResponse? response then
+      if let some compact := compactSaveReceiptResponse? response then
         if let .ok () ← slot.respond (withDiagnosticOmissions compact) (outgoingJsonLabel compact) then
+          return
+      if let some minimal := minimalCommittedSaveOutputLimit? id response then
+        if let .ok () ← slot.respond (withDiagnosticOmissions minimal) (outgoingJsonLabel minimal) then
           return
       -- This exact fixed envelope was checked before admission. Do not append counters or
       -- optional fields here: an ID near the boundary must still get its reserved error.

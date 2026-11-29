@@ -716,13 +716,15 @@ private def sampleSaveStructured (warningCount : Nat) : Json :=
   ]
 
 /-- Under blocked stdout backpressure, committed `lean_save`, `lean_close_save`, and post-commit
-failure receipts compact their `diagnostics.items` to fit inside their pre-reserved reply slot
-rather than replacing the committed checkpoint receipt with bare `outputLimit`. -/
+failure receipts compact their `diagnostics.items` to fit inside their pre-reserved reply slot;
+even a long-path clean save exceeding its slot degrades to `-32023` with minimal scalar checkpoint
+evidence (`committed`, `version`, `source_hash`) rather than bare `outputLimit`, while plain
+`lean_sync` is not silently compacted. -/
 private def checkCommittedSaveReceiptUnderBackpressure : IO Unit := do
   let entered ← IO.Promise.new
   let release ← IO.Promise.new
   let limits : Beam.Mcp.StdioOutput.Limits := {
-    pendingBytes := 14000
+    pendingBytes := 19000
     reservedResponseBytes := 512
     saveReceiptReserveBytes := 4096
   }
@@ -744,9 +746,15 @@ private def checkCommittedSaveReceiptUnderBackpressure : IO Unit := do
           (stdioPrivate% Beam.Mcp.Server.ClientCancellationPolicy.cooperative)
           .ordinary (some limits.saveReceiptReserveBytes)
         | throw <| IO.userError "failed to register post-commit failure slot"
-      -- Saturate remaining shared pendingBytes with a blocked reply (~1.2 KiB).
+      let .ok longPathSaveReq ← (stdioPrivate% Beam.Mcp.Server.Coordinator.registerRequest)
+          coordinator (.string "long-path-save")
+          (stdioPrivate% Beam.Mcp.Server.ClientCancellationPolicy.cooperative)
+          .ordinary (some limits.saveReceiptReserveBytes)
+        | throw <| IO.userError "failed to register long-path save slot"
+      let plainSyncReq ← registerFixture coordinator "plain-sync"
+      -- Saturate remaining shared pendingBytes with a blocked reply (~1.5 KiB).
       (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator blocker
-        (.str (String.ofList (List.replicate 1100 'b')))
+        (.str (String.ofList (List.replicate 1500 'b')))
       let some _ ← IO.wait entered.result?
         | throw <| IO.userError "backpressure fixture never blocked its writer"
 
@@ -770,10 +778,61 @@ private def checkCommittedSaveReceiptUnderBackpressure : IO Unit := do
       ]
       let postCommitErrResp := Beam.Mcp.successResponse (.str "post-commit-err")
         (Beam.Mcp.callToolResult postCommitErrStructured (isError := true))
+      let longPrefix := "/" ++ String.ofList (List.replicate 900 'p')
+      let longPathSaveStructured := Json.mkObj [
+        ("workspace", Json.mkObj [("root", toJson longPrefix)]),
+        ("path", toJson "Main.lean"),
+        ("module", toJson "Main"),
+        ("version", toJson (5 : Nat)),
+        ("source_hash", toJson "fedcba9876543210"),
+        ("olean", toJson (longPrefix ++ "/Main.olean")),
+        ("ilean", toJson (longPrefix ++ "/Main.ilean")),
+        ("c", toJson (longPrefix ++ "/Main.c")),
+        ("trace", toJson (longPrefix ++ "/Main.olean.trace")),
+        ("sync", Json.mkObj [
+          ("path", toJson "Main.lean"),
+          ("version", toJson (5 : Nat)),
+          ("diagnostics", Json.mkObj [
+            ("counts", Json.mkObj [
+              ("error", toJson (0 : Nat)), ("warning", toJson (0 : Nat)),
+              ("information", toJson (0 : Nat)), ("hint", toJson (0 : Nat)),
+              ("unknown", toJson (0 : Nat)), ("total", toJson (0 : Nat))
+            ]),
+            ("items", Json.arr #[])
+          ]),
+          ("readiness", Json.mkObj [
+            ("save_ready", toJson true), ("reason", toJson "ok"),
+            ("blocking_error_count", toJson (0 : Nat)), ("blocking_messages", Json.arr #[])
+          ])
+        ])
+      ]
+      let longPathSaveResp := Beam.Mcp.successResponse (.str "long-path-save")
+        (Beam.Mcp.callToolResult longPathSaveStructured)
+      let plainSyncStructured := Json.mkObj [
+        ("workspace", Json.mkObj [("root", toJson "/work/demo")]),
+        ("path", toJson "Main.lean"),
+        ("version", toJson (3 : Nat)),
+        ("diagnostics", Json.mkObj [
+          ("counts", Json.mkObj [
+            ("error", toJson (0 : Nat)), ("warning", toJson (20 : Nat)),
+            ("information", toJson (0 : Nat)), ("hint", toJson (0 : Nat)),
+            ("unknown", toJson (0 : Nat)), ("total", toJson (20 : Nat))
+          ]),
+          ("items", makeWarningItems 20)
+        ]),
+        ("readiness", Json.mkObj [
+          ("save_ready", toJson true), ("reason", toJson "ok"),
+          ("blocking_error_count", toJson (0 : Nat)), ("blocking_messages", Json.arr #[])
+        ])
+      ]
+      let plainSyncResp := Beam.Mcp.successResponse (.str "plain-sync")
+        (Beam.Mcp.callToolResult plainSyncStructured)
 
       (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator saveReq saveResp
       (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator closeSaveReq closeSaveResp
       (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator postCommitErrReq postCommitErrResp
+      (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator longPathSaveReq longPathSaveResp
+      (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator plainSyncReq plainSyncResp
 
       release.resolve ()
       (stdioPrivate% Beam.Mcp.Server.Coordinator.closeTransport) coordinator
@@ -822,6 +881,20 @@ private def checkCommittedSaveReceiptUnderBackpressure : IO Unit := do
       let errDiags ← requireObjVal "post-commit failure sync" "diagnostics"
         (← requireObjVal "post-commit failure saved" "sync" errSaved)
       requireJsonInt "post-commit failure recorded exact omitted count" "omitted" 20 errDiags
+
+      let longPathFrame ← findById "long-path-save"
+      let longPathErr ← requireObjVal "long-path clean save degraded to minimal committed error" "error" longPathFrame
+      requireJsonInt "long-path clean save uses outputLimit code" "code" (-32023) longPathErr
+      let longPathData ← requireObjVal "long-path clean save error" "data" longPathErr
+      requireJsonBool "long-path clean save confirms committed checkpoint" "committed" true longPathData
+      requireJsonInt "long-path clean save preserves version" "version" 5 longPathData
+      requireJsonString "long-path clean save preserves source_hash" "source_hash" "fedcba9876543210" longPathData
+
+      let plainSyncFrame ← findById "plain-sync"
+      let plainSyncErr ← requireObjVal "plain sync under saturation is not compacted into success" "error" plainSyncFrame
+      requireJsonInt "plain sync uses bare outputLimit" "code" (-32023) plainSyncErr
+      let plainSyncData ← requireObjVal "plain sync error" "data" plainSyncErr
+      requireFieldAbsent "plain sync error has no committed flag" "committed" plainSyncData
     finally release.resolve ()) (beforeWrite := do
       entered.resolve ()
       let some _ ← IO.wait release.result?

@@ -249,20 +249,21 @@ private def checkMaxItemsBytesPrioritizesBlockers : IO Unit := do
 private def checkOversizedSingleBlockerRetainsTruncatedPreview : IO Unit := do
   let hugeMessage := String.ofList (List.replicate 2000 'z')
   let blocker := diagnostic 4 2 9 (some .error) hugeMessage
+  let smallWarning := diagnostic 1 0 3 (some .warning) "short warning"
   let readiness : SyncSaveReadiness := {
-    currentDiagnostics := #[blocker]
-    diagnostics := #[readinessDiag blocker (saveBlocking := true)]
+    currentDiagnostics := #[smallWarning, blocker]
+    diagnostics := #[readinessDiag smallWarning, readinessDiag blocker (saveBlocking := true)]
     saveReady := false
     saveReadyReason := "documentErrors"
   }
   let cap := 400
-  let result := mkSyncFileResult "Demo.lean" 11 .errors readiness (maxItemsBytes? := some cap)
+  let result := mkSyncFileResult "Demo.lean" 11 .all readiness (maxItemsBytes? := some cap)
   let some kept := result.diagnostics.items[0]?
     | throw <| IO.userError "oversized single blocker must retain a located preview"
   let encodedBytes := (toJson kept).compress.utf8ByteSize + 3
-  require "oversized single blocker keeps located truncated preview within budget"
+  require "oversized blocker is not displaced by a short warning and keeps located truncated preview"
     (result.diagnostics.items.size == 1 &&
-      result.diagnostics.omitted == 0 &&
+      result.diagnostics.omitted == 1 &&
       result.readiness.blockingErrorCount == 1 &&
       kept.saveBlocking &&
       kept.range == blocker.fullRange &&

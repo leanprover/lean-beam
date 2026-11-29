@@ -925,9 +925,12 @@ display choice. `lean_save` and `lean_close_save` sync payloads (both committed 
 save `error.data.sync`) also cap `diagnostics.items` at 1 MiB (retaining blockers first, then
 errors, then remaining severities in source order; if a single blocker exceeds the budget, a
 truncated located preview is kept rather than dropping it) and report `diagnostics.omitted` when
-items were omitted. Under MCP stdout backpressure, `lean_save` and `lean_close_save` pre-reserve a
-16 KiB reply slot and degrade by omitting `diagnostics.items` (recording `diagnostics.omitted`)
-rather than replacing a committed checkpoint receipt with bare `outputLimit`.
+items were omitted. Under MCP stdout backpressure, `lean_save` and `lean_close_save` pre-reserve a 16 KiB reply slot
+and first degrade by omitting `diagnostics.items` (recording `diagnostics.omitted`); if even a
+compacted or clean long-path receipt exceeds the pre-reserved slot under saturation, Beam emits
+`-32023` (`outputLimit`) carrying bounded scalar checkpoint confirmation (`committed: true`,
+`version`, `source_hash`, and `closed` when applicable) instead of bare `outputLimit`. Plain
+`lean_sync` and `lean_refresh` are not silently compacted on stdout saturation.
 
 The active log level applies after the diagnostic filter and never suppresses
 `notifications/progress` or fields in the final result. The legacy server starts at `debug`, so all

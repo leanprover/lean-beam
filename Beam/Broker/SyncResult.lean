@@ -94,6 +94,10 @@ private def applyMaxDiagnosticBytes
         let pa := syncDiagnosticPriority a
         let pb := syncDiagnosticPriority b
         if pa != pb then pa < pb else i < j
+      -- Never let a lower-priority warning displace an individually oversized top-priority blocker.
+      if let some (_, first) := prioritized[0]? then
+        if (toJson first).compress.utf8ByteSize + 3 > maxBytes then
+          return (#[fitOversizedDiagnostic maxBytes first], items.size - 1)
       let mut keptIndexed : Array (Nat × SyncDiagnostic) := #[]
       let mut usedBytes := 2
       for (idx, item) in prioritized do
@@ -101,9 +105,6 @@ private def applyMaxDiagnosticBytes
         if usedBytes + itemBytes <= maxBytes then
           keptIndexed := keptIndexed.push (idx, item)
           usedBytes := usedBytes + itemBytes
-      if keptIndexed.isEmpty then
-        if let some (_, first) := prioritized[0]? then
-          return (#[fitOversizedDiagnostic maxBytes first], items.size - 1)
       let kept := (keptIndexed.qsort fun (i, _) (j, _) => i < j).map (·.2)
       return (kept, items.size - kept.size)
 
