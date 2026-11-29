@@ -398,6 +398,69 @@ class InstallerRegistryTests(unittest.TestCase):
         self.assertNotIn("Write Locations", plan)
         self.assertIn("cancelled before installation", plan)
 
+    def test_detected_claude_home_without_cli_labels_dependency_and_suggests_skill_only(self):
+        with tempfile.TemporaryDirectory(prefix="beam-installer-missing-cli-") as tmp:
+            root = Path(tmp)
+            (root / "scripts").mkdir()
+            for name in ["install-beam.sh", "install-lib.sh", "install-locations.sh",
+                         "install-mcp.sh", "shared-lib.sh"]:
+                shutil.copyfile(ROOT / "scripts" / name, root / "scripts" / name)
+            (root / "lean-toolchain").write_text(PINNED + "\n")
+            (root / "validated-lean-toolchains").write_text(PINNED + "\n" + STABLE + "\n")
+            (root / "compatible-lean-release-lines").write_text(PINNED_LINE + "\n" + STABLE_LINE + "\n")
+            claude_home = root / "claude home"
+            claude_home.mkdir()
+            codex_home = root / "codex home"
+            codex_home.mkdir()
+            stub_bin = root / "bin"
+            stub_bin.mkdir()
+            for tool in ["awk", "basename", "bash", "dirname", "env", "find", "grep", "mktemp", "sed", "sort", "tr", "uname"]:
+                found = shutil.which(tool)
+                if found:
+                    (stub_bin / tool).symlink_to(found)
+            elan_stub = stub_bin / "elan"
+            elan_stub.write_text("#!/bin/sh\nexit 77\n")
+            elan_stub.chmod(0o755)
+            env = {
+                "PATH": str(stub_bin),
+                "HOME": str(root / "home"),
+                "ELAN_HOME": str(root / "elan home"),
+                "CODEX_HOME": str(codex_home),
+                "CLAUDE_HOME": str(claude_home),
+                "BEAM_CLAUDE_MCP_CONFIG": str(root / "home/.claude.json"),
+                "BEAM_BIN_HOME": str(root / "commands"),
+                "BEAM_INSTALL_ROOT": str(root / "install"),
+            }
+            bash_path = shutil.which("bash")
+            for choice, expected_label, expected_err in [
+                ("claude", "Claude Code (detected) (claude CLI not on PATH)",
+                 "cannot register Claude Code MCP server because claude is not on PATH; "
+                 "rerun with --claude to install only the skill"),
+                ("codex", "Codex (detected) (codex CLI not on PATH)",
+                 "cannot register Codex MCP server because codex is not on PATH; "
+                 "rerun with --codex to install only the skill"),
+            ]:
+                with self.subTest(choice=choice):
+                    master, slave = pty.openpty()
+                    try:
+                        proc = subprocess.Popen(
+                            [bash_path, str(root / "scripts/install-beam.sh"), "--all-validated"],
+                            cwd=root, env=env, stdin=slave, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                        )
+                    finally:
+                        os.close(slave)
+                    try:
+                        os.write(master, f"{choice}\ny\n".encode())
+                        stdout, stderr = proc.communicate(timeout=10)
+                    finally:
+                        os.close(master)
+                    output = stderr.decode()
+                    self.assertEqual(proc.returncode, 1, output)
+                    self.assertEqual(stdout, b"")
+                    self.assertIn(expected_label, output)
+                    self.assertIn(expected_err, output)
+                    self.assertFalse((root / "install").exists())
+
     def test_interactive_enter_skips_agents_and_one_yes_approves_plan(self):
         result = self.run_installer(interactive="\nY\n", plan_only=True)
         output = result.stderr.decode()
