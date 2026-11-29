@@ -246,6 +246,56 @@ private def checkMaxItemsBytesPrioritizesBlockers : IO Unit := do
       result.diagnostics.items[1]?.map (·.message) == some blocker.message &&
       result.diagnostics.counts.total == 4)
 
+private def checkOversizedSingleBlockerRetainsTruncatedPreview : IO Unit := do
+  let hugeMessage := String.ofList (List.replicate 2000 'z')
+  let blocker := diagnostic 4 2 9 (some .error) hugeMessage
+  let readiness : SyncSaveReadiness := {
+    currentDiagnostics := #[blocker]
+    diagnostics := #[readinessDiag blocker (saveBlocking := true)]
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let cap := 400
+  let result := mkSyncFileResult "Demo.lean" 11 .errors readiness (maxItemsBytes? := some cap)
+  let some kept := result.diagnostics.items[0]?
+    | throw <| IO.userError "oversized single blocker must retain a located preview"
+  let encodedBytes := (toJson kept).compress.utf8ByteSize + 3
+  require "oversized single blocker keeps located truncated preview within budget"
+    (result.diagnostics.items.size == 1 &&
+      result.diagnostics.omitted == 0 &&
+      result.readiness.blockingErrorCount == 1 &&
+      kept.saveBlocking &&
+      kept.range == blocker.fullRange &&
+      kept.message.contains "… [truncated]" &&
+      encodedBytes <= cap)
+
+private def checkBrokerFallbackDeduplicatesInformationIncompleteBarrier : IO Unit := do
+  let msg := "Failed to build module dependencies."
+  let infoDiag := diagnostic 0 0 1 (some .information) msg
+  let rawEntry : SyncReadinessDiagnostic := {
+    diagnostic := {
+      range := infoDiag.fullRange
+      severity? := some .information
+      message := msg
+      saveBlocking := false
+      completionBlocking := false
+    }
+    silent := false
+  }
+  let readiness : SyncSaveReadiness := {
+    currentDiagnostics := #[infoDiag]
+    diagnostics := #[rawEntry]
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let result := mkSyncFileResult "Demo.lean" 12 .all readiness
+  require "broker fallback promotes information incomplete-barrier diagnostic in place without duplication"
+    (result.readiness.blockingEvidenceInferred &&
+      result.readiness.blockingErrorCount == 1 &&
+      result.diagnostics.items.size == 1 &&
+      result.diagnostics.items[0]?.map (·.severity?) == some (some .error) &&
+      result.diagnostics.items[0]?.map (·.saveBlocking) == some true)
+
 def main : IO Unit := do
   checkFirstSyncResult
   checkCurrentCountsAndReadinessEvidence
@@ -255,6 +305,8 @@ def main : IO Unit := do
   checkSelectorMatrixAndLakeProgressExclusion
   checkWholesaleFallbackInferredEvidence
   checkMaxItemsBytesPrioritizesBlockers
+  checkOversizedSingleBlockerRetainsTruncatedPreview
+  checkBrokerFallbackDeduplicatesInformationIncompleteBarrier
 
 end BeamTest.Broker.SyncResultTest
 

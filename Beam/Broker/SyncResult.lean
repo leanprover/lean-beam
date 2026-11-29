@@ -53,6 +53,28 @@ private def syncDiagnosticPriority (diag : SyncDiagnostic) : Nat :=
   else if diag.severity? == some .error then 1
   else 2
 
+private def truncateSyncMessage (maxJsonBytes : Nat) (message : String) : String :=
+  let suffix := "\n… [truncated]"
+  let suffixBytes := (Json.str suffix).compress.utf8ByteSize - 2
+  if maxJsonBytes <= suffixBytes then
+    "… [truncated]"
+  else Id.run do
+    let budget := maxJsonBytes - suffixBytes
+    let mut out := ""
+    let mut used := 0
+    for ch in message do
+      let charBytes := (Json.str (String.singleton ch)).compress.utf8ByteSize - 2
+      if used + charBytes > budget then
+        break
+      out := out.push ch
+      used := used + charBytes
+    return out ++ suffix
+
+private def fitOversizedDiagnostic (maxBytes : Nat) (item : SyncDiagnostic) : SyncDiagnostic :=
+  let skeletonBytes := (toJson { item with message := "" }).compress.utf8ByteSize + 3
+  let msgBudget := maxBytes - skeletonBytes
+  { item with message := truncateSyncMessage msgBudget item.message }
+
 private def applyMaxDiagnosticBytes
     (maxBytes? : Option Nat)
     (items : Array SyncDiagnostic) : Array SyncDiagnostic × Nat :=
@@ -79,6 +101,9 @@ private def applyMaxDiagnosticBytes
         if usedBytes + itemBytes <= maxBytes then
           keptIndexed := keptIndexed.push (idx, item)
           usedBytes := usedBytes + itemBytes
+      if keptIndexed.isEmpty then
+        if let some (_, first) := prioritized[0]? then
+          return (#[fitOversizedDiagnostic maxBytes first], items.size - 1)
       let kept := (keptIndexed.qsort fun (i, _) (j, _) => i < j).map (·.2)
       return (kept, items.size - kept.size)
 

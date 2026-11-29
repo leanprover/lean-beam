@@ -104,7 +104,7 @@ structure SaveDiagnostic where
   completionBlocking : Bool := false
   /-- Silent save-blocking errors remain in blocking evidence while excluded from visible counts. -/
   silent : Bool := false
-  deriving FromJson, ToJson
+  deriving Inhabited, FromJson, ToJson
 
 /-- Frontend command-message evidence for an error that participates in save-readiness. -/
 structure SaveBlockingCommandMessage where
@@ -291,9 +291,15 @@ def formatErrorDiagnostic (diagnostic : Lean.Widget.InteractiveDiagnostic) : Str
   let character := diagnostic.range.start.character + 1
   s!"{line}:{character}: {singleLineText diagnostic.message.stripTags}"
 
+private def truncateSummaryItem (text : String) (maxChars : Nat := 512) : String :=
+  if text.length <= maxChars then
+    text
+  else
+    (text.take maxChars).toString ++ "..."
+
 def summarizeErrorItems (items : Array String) (maxItems : Nat := 3) : String :=
   let limit := Nat.min maxItems items.size
-  let shown := items.extract 0 limit
+  let shown := (items.extract 0 limit).map truncateSummaryItem
   let extra := items.size - shown.size
   let suffix := if extra > 0 then s!" (and {extra} more)" else ""
   s!"{String.intercalate " | " shown.toList}{suffix}"
@@ -394,13 +400,15 @@ private def saveDiagnosticsOfMessages
       result := result.push (saveDiagnosticOfInteractive diagnostic (saveBlocking := false) (silent := false))
   pure result
 
-/-- Copy sticky diagnostics under `diagnosticsMutex` without rendering while holding the lock. -/
-private def collectStickyDiagnostics
-    (doc : Lean.Server.FileWorker.EditableDocument) : BaseIO (Array Lean.Widget.InteractiveDiagnostic) :=
+/-- Atomically copy both worker `currentDiagnostics` (`sticky ++ diags`) and `stickyDiags` under
+one `diagnosticsMutex` acquisition so an intervening `appendStickyDiagnostic` cannot split them. -/
+private def collectWorkerAndStickyDiagnostics
+    (doc : Lean.Server.FileWorker.EditableDocument) :
+    BaseIO (Array Lean.Widget.InteractiveDiagnostic × Array Lean.Widget.InteractiveDiagnostic) :=
   doc.toEditableDocumentCore.diagnosticsMutex.atomically do
     let ds ← get
     let sticky ← ds.stickyDiagsRef.get
-    pure sticky.toArray
+    pure ((sticky ++ ds.diags).toArray, sticky.toArray)
 
 private def saveBlockingCommandMessages
     (messages : Array String) : Array SaveBlockingCommandMessage :=
@@ -433,11 +441,12 @@ def collectSaveReadiness
         Option Elab.Command.State ×
         Array Lean.Widget.InteractiveDiagnostic ×
         Array String) := do
-  let diagnostics := Beam.LSP.Lib.userVisibleDiagnostics (← collectCurrentDiagnostics doc)
+  let (rawCurrent, rawSticky) ← collectWorkerAndStickyDiagnostics doc
+  let diagnostics := Beam.LSP.Lib.userVisibleDiagnostics rawCurrent
   let diagnosticErrors := diagnostics.filter (fun diag => diag.severity? == some .error)
   let diagnosticWarnings := diagnostics.filter (fun diag => diag.severity? == some .warning)
   let stickyDiagnostics :=
-    (Beam.LSP.Lib.userVisibleDiagnostics (← collectStickyDiagnostics doc)).map fun diag =>
+    (Beam.LSP.Lib.userVisibleDiagnostics rawSticky).map fun diag =>
       saveDiagnosticOfInteractive diag (saveBlocking := false)
   -- Mirror Lean batch/Lake's current save-blocking message gate for the snapshot tree.
   let frontendLog := snapshotTreeMessageLog <| Lean.Language.toSnapshotTree doc.initSnap |>.getAll

@@ -592,9 +592,11 @@ Lean/LSP payloads embedded in a result retain their protocol-defined shape.
 
 Known-empty collections are present as empty arrays (`diagnostics.items` and
 `readiness.blocking_messages` are always present). Optional fields are omitted when they do not
-apply—for example, `diagnostics.omitted` appears only when a committed save receipt dropped items
-to stay under the 1 MiB response-size safety cap, and `readiness.blocking_evidence_inferred` appears
-only when `save_blocking` had to be inferred on fallback. CLI JSON is compact by default; `--pretty`
+apply—for example, `diagnostics.omitted` appears only when a `save` / `close-save` sync payload
+dropped items to stay under the 1 MiB diagnostic-items cap (or under MCP stdout backpressure), and
+`readiness.blocking_evidence_inferred` appears only when `save_blocking` had to be inferred on
+fallback. If a single blocker alone exceeds the 1 MiB cap, Beam keeps a truncated located preview
+in `diagnostics.items` rather than dropping it. CLI JSON is compact by default; `--pretty`
 changes whitespace only. MCP remains compact.
 The machine-facing readiness fields are:
 

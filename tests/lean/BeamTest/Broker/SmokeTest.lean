@@ -399,6 +399,47 @@ private def runReportedOnlyDiagnosticSmoke
     throw <| IO.userError
       s!"expected reported-only diagnostic sync_file to stream no diagnostics, got {(toJson diagnostics).compress}"
 
+private def runTraceStaleMarkerSyncSmoke
+    (endpoint : Beam.Broker.Endpoint)
+    (root : System.FilePath) : IO Unit := do
+  let dir := root / ".tmp" / s!"beam-trace-stale-smoke-{← IO.monoNanosNow}"
+  IO.FS.createDirAll dir
+  let path := dir / "TraceStaleMarker.lean"
+  IO.FS.writeFile path <| String.intercalate "\n" [
+    "import Lean",
+    "open Lean",
+    "set_option trace.Meta.debug true in",
+    "#eval show MetaM Unit from do",
+    "  withTraceNode `Meta.debug (fun _ => pure m!\"trace parent\") do",
+    "    trace[Meta.debug] \"Imports are out of date and should be rebuilt\"",
+    ""
+  ]
+  let relPath := Beam.pathRelativeToRootOrSelf root path
+  try
+    let resp ← runClient endpoint {
+      payload := .syncFile {
+        path := relPath
+        diagnostics? := some .all
+      }
+    }
+    let res ← requireSyncFileResult "trace stale-marker sync_file" (← expectOk resp)
+    unless res.readiness.saveReady && res.readiness.reason == "ok" &&
+        res.diagnostics.items.any (fun item =>
+          item.severity? == some .information &&
+            !item.saveBlocking &&
+            item.message.contains "trace parent") do
+      throw <| IO.userError
+        s!"expected trace stale-marker sync_file to succeed without false stale-import veto, got {(toJson res).compress}"
+    discard <| expectOk <| ← runClient endpoint {
+      payload := .close { path := relPath }
+    }
+  finally
+    try
+      if ← dir.pathExists then
+        IO.FS.removeDirAll dir
+    catch _ =>
+      pure ()
+
 private def runPartialProgressSmoke
     (endpoint : Beam.Broker.Endpoint) : IO Unit := do
   let partialRequestId := some "smoke-partial"
@@ -1113,6 +1154,7 @@ def smokeMain : IO Unit := do
     runTodoCodeActionResolveSmoke endpoint
     runInteractiveOnlyDiagnosticSmoke endpoint
     runReportedOnlyDiagnosticSmoke endpoint
+    runTraceStaleMarkerSyncSmoke endpoint root
     runPartialProgressSmoke endpoint
     runConcurrentSmoke endpoint root
     runFreshReferencesSmoke endpoint root

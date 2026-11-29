@@ -916,14 +916,18 @@ controls both live `lean.diagnostic` candidates and final `diagnostics.items`:
 
 | `diagnostics` | Live `lean.diagnostic` candidates | Final `diagnostics.items` |
 | --- | --- | --- |
-| omitted or `"errors"` | Errors only | All blockers (`save_blocking` / `completion_blocking`) and errors |
-| `"all"` | Errors, warnings, information, and hints | All blockers, errors, warnings, information, and hints |
+| omitted or `"errors"` | Errors, completion blockers, and transient Lake setup progress (projected as status/progress) | All blockers (`save_blocking` / `completion_blocking`, including silent blockers) and errors |
+| `"all"` | Errors, warnings, information, hints, and transient Lake setup progress | All blockers (including silent blockers), errors, warnings, information, and hints |
 
-Diagnostic counts and readiness remain complete regardless of this display choice. Committed
-`lean_save` and `lean_close_save` receipts also cap `diagnostics.items` at 1 MiB (retaining
-blockers first, then errors, then remaining severities in source order) and report
-`diagnostics.omitted` when items were omitted so a warning-heavy `"all"` receipt cannot fail a
-committed checkpoint on response size.
+Silent save-blocking errors appear only in the terminal `diagnostics.items` (not in live
+`lean.diagnostic` notifications). Diagnostic counts and readiness remain complete regardless of this
+display choice. `lean_save` and `lean_close_save` sync payloads (both committed receipts and refused
+save `error.data.sync`) also cap `diagnostics.items` at 1 MiB (retaining blockers first, then
+errors, then remaining severities in source order; if a single blocker exceeds the budget, a
+truncated located preview is kept rather than dropping it) and report `diagnostics.omitted` when
+items were omitted. Under MCP stdout backpressure, `lean_save` and `lean_close_save` pre-reserve a
+16 KiB reply slot and degrade by omitting `diagnostics.items` (recording `diagnostics.omitted`)
+rather than replacing a committed checkpoint receipt with bare `outputLimit`.
 
 The active log level applies after the diagnostic filter and never suppresses
 `notifications/progress` or fields in the final result. The legacy server starts at `debug`, so all

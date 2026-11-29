@@ -15,10 +15,13 @@ open Lean.Lsp
 
 namespace Beam.Broker
 
+def isIncompleteBarrierMessage (message : String) : Bool :=
+  message.contains "Failed to build module dependencies." ||
+    message.contains "error: target is out-of-date and needs to be rebuilt" ||
+    message.contains "Imports are out of date and should be rebuilt"
+
 def isIncompleteBarrierDiagnostic (diagnostic : Diagnostic) : Bool :=
-  diagnostic.message.contains "Failed to build module dependencies." ||
-    diagnostic.message.contains "error: target is out-of-date and needs to be rebuilt" ||
-    diagnostic.message.contains "Imports are out of date and should be rebuilt"
+  isIncompleteBarrierMessage diagnostic.message
 
 private def isFileWorkerSetupProgressRange (range : Range) : Bool :=
   range.start.line == 0 &&
@@ -205,14 +208,20 @@ def normalizeSyncSaveReadiness
       !readiness.blockingCommandMessages.isEmpty then
     readiness
   else
-    let hasError := readiness.diagnostics.any fun entry =>
-      entry.diagnostic.severity? == some .error
+    let isEffectiveError (entry : SyncReadinessDiagnostic) : Bool :=
+      entry.diagnostic.severity? == some .error ||
+        isIncompleteBarrierMessage entry.diagnostic.message
+    let hasError := readiness.diagnostics.any isEffectiveError
     if hasError then
       {
         readiness with
         diagnostics := readiness.diagnostics.map fun entry =>
-          if entry.diagnostic.severity? == some .error then
-            { entry with diagnostic := { entry.diagnostic with saveBlocking := true } }
+          if isEffectiveError entry then
+            { entry with diagnostic := {
+                entry.diagnostic with
+                severity? := some .error
+                saveBlocking := true
+              } }
           else
             entry
         blockingEvidenceInferred := true
