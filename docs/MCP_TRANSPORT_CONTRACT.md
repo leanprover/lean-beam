@@ -75,7 +75,12 @@ request. The final result reports the count in
 `error.data["lean-beam/output"].diagnostics_omitted`. Existing result metadata and error data survive.
 The reserved output-limit fallback instead has a fixed shape reporting incomplete output and
 `operation_may_have_completed`; it does not append omission counts or other optional fields after
-preflight.
+preflight. For `lean_save` and `lean_close_save`, admissions pre-reserve a 16 KiB reply slot: if
+the full response exceeds available capacity, Beam first retries with `diagnostics.items` omitted
+(preserving the full typed receipt and recording `diagnostics.omitted`); if even a compacted or
+clean long-path receipt exceeds the slot under saturation, Beam emits `-32023` carrying bounded
+scalar confirmation (`committed: true`, `version`, `source_hash`, and `closed` when applicable)
+before falling back to the generic fixed `outputLimit` error.
 Progress has one replaceable pending notification per request. Oversized progress is discarded;
 terminal acceptance removes obsolete progress. Omitted/replaced progress is not counted as a lost
 log notification.
@@ -101,7 +106,7 @@ The internal limits are not client settings:
 | Unfinished execution admissions | 32 |
 | Shared normal output storage, including reservations and notifications | 64 MiB |
 | Separate rejection/protocol-error reserve | 256 KiB |
-| Small terminal reply reserved per admission | 4 KiB |
+| Small terminal reply reserved per admission | 4 KiB (`lean_save` / `lean_close_save`: 16 KiB) |
 | Encoded successful response | 8 MiB |
 | Pending diagnostic/status logs per request | 256 KiB and 64 records |
 | Replaceable progress per request | One notification, at most 64 KiB |

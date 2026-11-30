@@ -270,6 +270,22 @@ private def checkOversizedSingleBlockerRetainsTruncatedPreview : IO Unit := do
       kept.message.contains "… [truncated]" &&
       encodedBytes <= cap)
 
+  -- Without blockers, an oversized warning does not displace shorter warnings that fit.
+  let hugeWarning := diagnostic 0 0 3 (some .warning) hugeMessage
+  let shortWarning1 := diagnostic 2 0 3 (some .warning) "first short warning"
+  let shortWarning2 := diagnostic 3 0 3 (some .warning) "second short warning"
+  let warningOnlyReadiness : SyncSaveReadiness := {
+    currentDiagnostics := #[hugeWarning, shortWarning1, shortWarning2]
+    diagnostics := #[readinessDiag hugeWarning, readinessDiag shortWarning1, readinessDiag shortWarning2]
+    saveReady := true
+    saveReadyReason := "ok"
+  }
+  let warningOnlyResult :=
+    mkSyncFileResult "Demo.lean" 11 .all warningOnlyReadiness (maxItemsBytes? := some 500)
+  require "warning-only cap keeps fitting shorter warnings instead of truncating one giant warning"
+    (warningOnlyResult.diagnostics.items.map (·.message) == #["first short warning", "second short warning"] &&
+      warningOnlyResult.diagnostics.omitted == 1)
+
 private def checkBrokerFallbackDeduplicatesInformationIncompleteBarrier : IO Unit := do
   let msg := "Failed to build module dependencies."
   let infoDiag := diagnostic 0 0 1 (some .information) msg
