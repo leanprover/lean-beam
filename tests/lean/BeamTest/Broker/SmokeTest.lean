@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Beam.Broker.Errors
+import Beam.Broker.SyncResult
 import BeamTest.Broker.SmokeUtil
 import BeamTest.Broker.JsonAssert
 import BeamTest.Fixtures.TodoFixture
@@ -222,6 +223,69 @@ private def runErrorOnlySyncSmoke
     throw <| IO.userError s!"expected error-only sync_file to stream only errors by default, got {(toJson errorDiagnostics).compress}"
   unless errorDiagnostics.all (fun diagnostic => diagnostic.path == errorRel) do
     throw <| IO.userError s!"expected error-only sync_file paths to match {errorRel}, got {(toJson errorDiagnostics).compress}"
+
+private def runBoundedDiagnosticsSyncSmoke
+    (endpoint : Beam.Broker.Endpoint)
+    (root : System.FilePath) : IO Unit := do
+  let dir := root / ".tmp" / s!"beam-bounded-diag-smoke-{← IO.monoNanosNow}"
+  IO.FS.createDirAll dir
+  let path := dir / "BoundedDiagSmoke.lean"
+  let relPath := Beam.pathRelativeToRootOrSelf root path
+  try
+    let pad180 := String.ofList (List.replicate 180 'a')
+    let mut lines : Array String := #["def final_goal_marker : Nat := 0"]
+    for i in [:35] do
+      lines := lines.push s!"def warn_{i} (unused_w{i}_{pad180} : Nat) : Nat := 0"
+    lines := lines.push "set_option linter.unusedVariables false in"
+    lines := lines.push "theorem huge_err"
+    for i in [:25] do
+      lines := lines.push s!"    (p{i}_{pad180} : Nat)"
+    lines := lines.push "    : final_goal_marker = 42 := by"
+    lines := lines.push "  skip"
+    IO.FS.writeFile path (String.intercalate "\n" lines.toList ++ "\n")
+
+    let allResp ← runClient endpoint {
+      payload := .syncFile { path := relPath, diagnostics? := some .all }
+    }
+    let allRes ← requireSyncFileResult "bounded diagnostics=all sync_file" (← expectOk allResp)
+    let allPublicBytes :=
+      (Json.arr (allRes.diagnostics.items.map Beam.Broker.syncDiagnosticPublicJson)).compress.utf8ByteSize
+    require "bounded sync_file keeps public diagnostics.items <= 16 KiB"
+      (allPublicBytes <= Beam.Broker.syncMaxDiagnosticBytes)
+    require "bounded sync_file reports complete counts and positive omitted"
+      (allRes.diagnostics.counts.error == 1 &&
+        allRes.diagnostics.counts.warning == 35 &&
+        allRes.diagnostics.omitted > 0 &&
+        !allRes.readiness.saveReady &&
+        allRes.readiness.blockingErrorCount == 1)
+    let some blocker := allRes.diagnostics.items.find? (·.saveBlocking)
+      | throw <| IO.userError "bounded sync_file lost the save-blocking error"
+    require "bounded sync_file truncates oversized blocker to <= 2 KiB preserving head and tail"
+      (blocker.truncated &&
+        (Json.str blocker.message).compress.utf8ByteSize <= Beam.Broker.syncMaxDiagnosticMessageBytes &&
+        blocker.message.startsWith "unsolved goals\n" &&
+        blocker.message.contains "\n… [truncated] …\n" &&
+        blocker.message.endsWith "⊢ final_goal_marker = 42")
+
+    let errorsResp ← runClient endpoint {
+      payload := .syncFile { path := relPath }
+    }
+    let errorsRes ← requireSyncFileResult "bounded default sync_file" (← expectOk errorsResp)
+    require "bounded default diagnostics=errors keeps truncated blocker with omitted=0 and full warning count"
+      (errorsRes.diagnostics.items.size == 1 &&
+        errorsRes.diagnostics.omitted == 0 &&
+        errorsRes.diagnostics.counts.warning == 35 &&
+        errorsRes.diagnostics.counts.error == 1 &&
+        errorsRes.diagnostics.items[0]?.map (·.truncated) == some true)
+  finally
+    try
+      discard <| runClient endpoint { payload := .close { path := relPath } }
+    catch _ =>
+      pure ()
+    try
+      IO.FS.removeDirAll dir
+    catch _ =>
+      pure ()
 
 private def runInteractiveOnlyDiagnosticSmoke
     (endpoint : Beam.Broker.Endpoint) : IO Unit := do
@@ -1150,6 +1214,7 @@ def smokeMain : IO Unit := do
     runUpdateSmoke endpoint root
     runSyncSmoke endpoint
     runErrorOnlySyncSmoke endpoint root
+    runBoundedDiagnosticsSyncSmoke endpoint root
     runTodoThenSyncDiagnosticSummarySmoke endpoint
     runTodoCodeActionResolveSmoke endpoint
     runInteractiveOnlyDiagnosticSmoke endpoint

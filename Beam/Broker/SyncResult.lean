@@ -14,11 +14,15 @@ open Lean.Lsp
 
 namespace Beam.Broker
 
-/-- Hard-limit safety cap for `diagnostics.items` inside committed `save` / `close_save` receipts
-so warning-heavy `diagnostics: "all"` receipts cannot exceed broker (16 MiB) or MCP (8 MiB,
-dual-encoded) output limits and replace a committed disk save with bare `outputLimit`. -/
-def saveReceiptMaxDiagnosticBytes : Nat :=
-  1024 * 1024
+/-- Default compact public JSON byte budget for `diagnostics.items` across `sync`, `refresh`,
+`save`, and `close_save` (including failed-save `error.data.sync`). -/
+def syncMaxDiagnosticBytes : Nat :=
+  16 * 1024
+
+/-- Default JSON-encoded byte budget (including enclosing quotes) for a single diagnostic's
+`message` string so one verbose error or trace dump cannot starve sibling diagnostics. -/
+def syncMaxDiagnosticMessageBytes : Nat :=
+  2 * 1024
 
 private def visibleDiagnosticCounts (diagnostics : Array SyncReadinessDiagnostic) : SyncDiagnosticCounts :=
   diagnostics.foldl (init := {}) fun counts entry =>
@@ -33,7 +37,8 @@ private def visibleDiagnosticCounts (diagnostics : Array SyncReadinessDiagnostic
       | none => { counts with unknown := counts.unknown + 1 }
 
 /-- Select unified diagnostics for `diagnostics.items`, excluding Lake setup-file progress lines
-from final results while retaining every blocker (including silent save-blocking errors). -/
+from final results while retaining every blocker (including silent save-blocking errors) as
+eligible highest-priority entries. -/
 private def selectSyncDiagnosticItems
     (scope : DiagnosticScope)
     (diagnostics : Array SyncReadinessDiagnostic) : Array SyncDiagnostic :=
@@ -48,66 +53,185 @@ private def selectSyncDiagnosticItems
     else
       none
 
+/-- Four priority tiers when packing `diagnostics.items` under budget:
+0: blockers (`completionBlocking` or `saveBlocking`),
+1: non-blocking errors,
+2: warnings,
+3: information / hint / unknown. -/
 private def syncDiagnosticPriority (diag : SyncDiagnostic) : Nat :=
   if diag.completionBlocking || diag.saveBlocking then 0
   else if diag.severity? == some .error then 1
-  else 2
+  else if diag.severity? == some .warning then 2
+  else 3
 
-private def truncateSyncMessage (maxJsonBytes : Nat) (message : String) : String :=
-  let suffix := "\n… [truncated]"
-  let suffixBytes := (Json.str suffix).compress.utf8ByteSize - 2
-  if maxJsonBytes <= suffixBytes then
-    "… [truncated]"
-  else Id.run do
-    let budget := maxJsonBytes - suffixBytes
-    let mut out := ""
-    let mut used := 0
-    for ch in message do
-      let charBytes := (Json.str (String.singleton ch)).compress.utf8ByteSize - 2
-      if used + charBytes > budget then
-        break
-      out := out.push ch
-      used := used + charBytes
-    return out ++ suffix
+/-- Derive ASCII JSON-escape widths once from Lean's serializer, matching `StdioOutput`. -/
+private def asciiJsonStringBytes : Array Nat :=
+  (Array.range 128).map fun code =>
+    (Json.str (String.singleton (Char.ofNat code))).compress.utf8ByteSize - 2
 
-private def fitOversizedDiagnostic (maxBytes : Nat) (item : SyncDiagnostic) : SyncDiagnostic :=
-  let skeletonBytes := (toJson { item with message := "" }).compress.utf8ByteSize + 3
-  let msgBudget := maxBytes - skeletonBytes
-  { item with message := truncateSyncMessage msgBudget item.message }
+private def charJsonContentBytes (ch : Char) : Nat :=
+  if ch.toNat < 128 then asciiJsonStringBytes[ch.toNat]!
+  else if ch.toNat < 2048 then 2
+  else if ch.toNat < 65536 then 3
+  else 4
 
-private def applyMaxDiagnosticBytes
-    (maxBytes? : Option Nat)
-    (items : Array SyncDiagnostic) : Array SyncDiagnostic × Nat :=
-  match maxBytes? with
-  | none => (items, 0)
-  | some maxBytes => Id.run do
+private def stringJsonContentBytes (text : String) : Nat := Id.run do
+  let mut bytes := 0
+  for ch in text do
+    bytes := bytes + charJsonContentBytes ch
+  return bytes
+
+/-- O(`maxJsonBytes`) check whether `Json.str text` fits within `maxJsonBytes` (including quotes). -/
+private def fitsJsonStringBytes (text : String) (maxJsonBytes : Nat) : Bool := Id.run do
+  if maxJsonBytes < 2 then return false
+  let innerLimit := maxJsonBytes - 2
+  let mut used := 0
+  for ch in text do
+    used := used + charJsonContentBytes ch
+    if used > innerLimit then return false
+  return true
+
+/-- O(`budget`) prefix extraction at UTF-8 scalar boundaries. -/
+private def takeJsonPrefix (s : String) (budget : Nat) : String := Id.run do
+  let mut pos : s.Pos := s.startPos
+  let mut used := 0
+  while true do
+    let some ch := pos.get? | break
+    let w := charJsonContentBytes ch
+    if used + w > budget then break
+    let some nextPos := pos.next? | break
+    used := used + w
+    pos := nextPos
+  return String.extract s.startPos pos
+
+/-- O(`budget`) suffix extraction walking backward from `s.endPos` via `Pos.prev?`. -/
+private def takeJsonSuffix (s : String) (budget : Nat) : String := Id.run do
+  let mut pos : s.Pos := s.endPos
+  let mut used := 0
+  while true do
+    let some prevPos := pos.prev? | break
+    let some ch := prevPos.get? | break
+    let w := charJsonContentBytes ch
+    if used + w > budget then break
+    used := used + w
+    pos := prevPos
+  return String.extract pos s.endPos
+
+private def headTailMarker : String := "\n… [truncated] …\n"
+private def headOnlyMarker : String := "\n… [truncated]"
+private def headTailMarkerBytes : Nat := stringJsonContentBytes headTailMarker
+private def headOnlyMarkerBytes : Nat := stringJsonContentBytes headOnlyMarker
+
+/-- Clip `message` so `(Json.str out).compress.utf8ByteSize <= maxJsonBytes`.
+Uses a 70/30 head+tail split when budget allows so both opening error headers (`type mismatch`,
+`unsolved goals`) and closing goal targets (`⊢ ...`) survive; falls back to head-only for small
+preview budgets, and returns `none` when even quotes + marker cannot fit. -/
+private def truncateMessageToJsonBytes (maxJsonBytes : Nat) (message : String) :
+    Option (String × Bool) :=
+  if fitsJsonStringBytes message maxJsonBytes then
+    some (message, false)
+  else if maxJsonBytes < 2 then
+    none
+  else
+    let innerBudget := maxJsonBytes - 2
+    if innerBudget >= headTailMarkerBytes + 128 then
+      let avail := innerBudget - headTailMarkerBytes
+      let headBudget := (avail * 7) / 10
+      let tailBudget := avail - headBudget
+      let head := takeJsonPrefix message headBudget
+      let tail := takeJsonSuffix message tailBudget
+      some (head ++ headTailMarker ++ tail, true)
+    else if innerBudget >= headOnlyMarkerBytes then
+      let head := takeJsonPrefix message (innerBudget - headOnlyMarkerBytes)
+      some (head ++ headOnlyMarker, true)
+    else
+      none
+
+private def syncDiagnosticPublicBytes (item : SyncDiagnostic) : Nat :=
+  (syncDiagnosticPublicJson item).compress.utf8ByteSize
+
+private def capSingleMessage (maxMessageBytes? : Option Nat) (item : SyncDiagnostic) :
+    Option SyncDiagnostic :=
+  match maxMessageBytes? with
+  | none => some item
+  | some maxMessageBytes =>
+      match truncateMessageToJsonBytes maxMessageBytes item.message with
+      | some (message, wasTruncated) =>
+          some { item with message, truncated := item.truncated || wasTruncated }
+      | none => none
+
+/-- Fit an individually oversized top-priority blocker directly from its original unclipped message
+into `[item]` within `maxItemsBytes`. Returns `none` if even the bracketed skeleton + marker
+cannot fit. -/
+private def fitOversizedBlocker (maxItemsBytes : Nat) (original : SyncDiagnostic) :
+    Option SyncDiagnostic :=
+  let skeleton := { original with message := "", truncated := true }
+  -- `syncDiagnosticPublicBytes skeleton` includes the empty `""` (2 bytes) for `message`.
+  -- Array brackets `[` `]` add 2 bytes; we recover the 2 quote bytes into `msgJsonBudget`.
+  let nonMessageBytes := syncDiagnosticPublicBytes skeleton + 2 - 2
+  if maxItemsBytes <= nonMessageBytes then
+    none
+  else
+    let msgJsonBudget := maxItemsBytes - nonMessageBytes
+    match truncateMessageToJsonBytes msgJsonBudget original.message with
+    | some (message, wasTruncated) =>
+        let candidate : SyncDiagnostic := {
+          original with
+          message
+          truncated := original.truncated || wasTruncated
+        }
+        if syncDiagnosticPublicBytes candidate + 2 <= maxItemsBytes then
+          some candidate
+        else
+          none
+    | none => none
+
+private def applyDiagnosticBounds
+    (maxItemsBytes? : Option Nat)
+    (maxMessageBytes? : Option Nat)
+    (originals : Array SyncDiagnostic) : Array SyncDiagnostic × Nat := Id.run do
+  -- First apply per-item message truncation, retaining original messages alongside for small-cap
+  -- blocker preview without double truncation.
+  let mut prepared : Array (Nat × SyncDiagnostic × SyncDiagnostic) := #[]
+  for i in [:originals.size] do
+    let orig := originals[i]!
+    if let some capped := capSingleMessage maxMessageBytes? orig then
+      prepared := prepared.push (i, orig, capped)
+  let droppedByMessageCap := originals.size - prepared.size
+  match maxItemsBytes? with
+  | none =>
+      return (prepared.map (fun (_, _, capped) => capped), droppedByMessageCap)
+  | some maxBytes =>
+      if prepared.isEmpty then
+        return (#[], droppedByMessageCap)
       let mut totalBytes := 2
-      for item in items do
-        totalBytes := totalBytes + (toJson item).compress.utf8ByteSize + 1
+      for k in [:prepared.size] do
+        let (_, _, item) := prepared[k]!
+        totalBytes := totalBytes + (if k > 0 then 1 else 0) + syncDiagnosticPublicBytes item
       if totalBytes <= maxBytes then
-        return (items, 0)
-      -- Prioritize blockers, then errors, then remaining severities while preserving source order.
-      let mut indexed : Array (Nat × SyncDiagnostic) := #[]
-      for i in [:items.size] do
-        indexed := indexed.push (i, items[i]!)
-      let prioritized := indexed.qsort fun (i, a) (j, b) =>
+        return (prepared.map (fun (_, _, capped) => capped), droppedByMessageCap)
+      -- Prioritize blockers > errors > warnings > info/hint, breaking ties by producer index.
+      let prioritized := prepared.qsort fun (i, _, a) (j, _, b) =>
         let pa := syncDiagnosticPriority a
         let pb := syncDiagnosticPriority b
         if pa != pb then pa < pb else i < j
-      -- Never let a lower-priority warning displace an individually oversized top-priority blocker.
-      if let some (_, first) := prioritized[0]? then
-        if (first.saveBlocking || first.completionBlocking) &&
-            (toJson first).compress.utf8ByteSize + 3 > maxBytes then
-          return (#[fitOversizedDiagnostic maxBytes first], items.size - 1)
+      -- Never let a lower-priority item displace an individually oversized top-priority blocker.
+      if let some (_, origFirst, cappedFirst) := prioritized[0]? then
+        if (cappedFirst.saveBlocking || cappedFirst.completionBlocking) &&
+            syncDiagnosticPublicBytes cappedFirst + 2 > maxBytes then
+          match fitOversizedBlocker maxBytes origFirst with
+          | some preview => return (#[preview], originals.size - 1)
+          | none => return (#[], originals.size)
       let mut keptIndexed : Array (Nat × SyncDiagnostic) := #[]
       let mut usedBytes := 2
-      for (idx, item) in prioritized do
-        let itemBytes := (toJson item).compress.utf8ByteSize + 1
-        if usedBytes + itemBytes <= maxBytes then
+      for (idx, _, item) in prioritized do
+        let sepBytes := if keptIndexed.isEmpty then 0 else 1
+        let itemBytes := syncDiagnosticPublicBytes item
+        if usedBytes + sepBytes + itemBytes <= maxBytes then
           keptIndexed := keptIndexed.push (idx, item)
-          usedBytes := usedBytes + itemBytes
+          usedBytes := usedBytes + sepBytes + itemBytes
       let kept := (keptIndexed.qsort fun (i, _) (j, _) => i < j).map (·.2)
-      return (kept, items.size - kept.size)
+      return (kept, originals.size - kept.size)
 
 /--
 Compute `blockingErrorCount` from save-blocking evidence, falling back to diagnostic errors only
@@ -146,10 +270,11 @@ def mkSyncFileResult
     (version : Nat)
     (diagnosticsScope : DiagnosticScope := .errors)
     (readiness : SyncSaveReadiness)
-    (maxItemsBytes? : Option Nat := none) : SyncFileResult :=
+    (maxItemsBytes? : Option Nat := some syncMaxDiagnosticBytes)
+    (maxMessageBytes? : Option Nat := some syncMaxDiagnosticMessageBytes) : SyncFileResult :=
   let readiness := normalizeSyncSaveReadiness readiness
   let selected := selectSyncDiagnosticItems diagnosticsScope readiness.diagnostics
-  let (items, omitted) := applyMaxDiagnosticBytes maxItemsBytes? selected
+  let (items, omitted) := applyDiagnosticBounds maxItemsBytes? maxMessageBytes? selected
   {
     path
     version

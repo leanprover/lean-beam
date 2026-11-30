@@ -102,7 +102,10 @@ Not valid: standalone `.lean` files outside the Lake package module graph (valid
 
 - `sync`, `refresh`, `save`, and `close-save` return selected diagnostics in `diagnostics.items`
   (errors and blockers by default; pass `--diagnostics all` for warnings/info/hints) and stream
-  fresh request-scoped diagnostics on CLI stderr. Do not parse stderr.
+  fresh request-scoped diagnostics on CLI stderr. Do not parse stderr. `diagnostics.items` is
+  bounded to 16 KiB compact JSON (2 KiB per message, head+tail clipped with `truncated: true`),
+  prioritizing blockers > errors > warnings > info/hint while keeping `diagnostics.counts` and
+  `readiness` complete; `diagnostics.omitted` appears when items were dropped.
 - Check `result.readiness.save_ready` (`result.sync.readiness.save_ready` for `save`,
   `result.saved.sync.readiness.save_ready` for `close-save`). Failed `save` / `close-save` due to
   document errors returns `invalidParams` with `error.data.sync`.

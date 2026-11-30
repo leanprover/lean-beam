@@ -753,6 +753,40 @@ private def checkCrossSurfaceResultParity : IO Unit := do
   requireJsonBool "shared blocking diagnostic save_blocking" "save_blocking" true blockingDiag
   requireJsonString "shared blocking diagnostic preserves newlines" "message"
     "unsolved goals\nx y : Nat\n⊢ x = y" blockingDiag
+  requireFieldAbsent "shared untruncated warning omits truncated" "truncated" item
+  requireFieldAbsent "shared untruncated blocking diagnostic omits truncated" "truncated" blockingDiag
+
+  let boundedSyncResult : Beam.Broker.SyncFileResult := {
+    sampleSyncResult with
+    diagnostics := {
+      counts := { error := 1, warning := 4 }
+      items := #[{
+        range := { start := { line := 2, character := 0 }, «end» := { line := 2, character := 4 } }
+        severity? := some .error
+        message := "unsolved goals\n… [truncated] …\n⊢ x = y"
+        saveBlocking := true
+        completionBlocking := false
+        truncated := true
+      }]
+      omitted := 3
+    }
+  }
+  let boundedResp := Beam.Broker.Response.success <| toJson boundedSyncResult
+  let mcpBounded ← expectToolOk "MCP bounded sync result" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .sync) boundedResp
+  let cliBoundedEnvelope ← expectToolOk "CLI bounded sync result" <|
+    (Beam.Cli.prepareOperationResponse (.broker .syncFile) boundedResp).map (·.json)
+  let cliBounded ← requireObjVal "CLI bounded sync envelope" "result" cliBoundedEnvelope
+  require "CLI and MCP bounded sync projections match" (cliBounded == mcpBounded)
+  let boundedDiags ← requireObjVal "bounded sync result" "diagnostics" cliBounded
+  requireJsonInt "bounded sync result reports omitted" "omitted" 3 boundedDiags
+  let boundedItems ← IO.ofExcept <| boundedDiags.getObjValAs? (Array Json) "items"
+  let some truncatedItem := boundedItems[0]?
+    | throw <| IO.userError "bounded sync result lost its truncated diagnostic"
+  requireJsonBool "bounded sync result emits truncated=true" "truncated" true truncatedItem
+  for rendered in #[Beam.orderedJsonCompact cliBounded, Beam.orderedJsonPretty cliBounded] do
+    let parsed ← IO.ofExcept <| Json.parse rendered
+    require "ordered JSON preserves bounded sync diagnostics" (parsed == cliBounded)
 
   let sampleSave : Beam.Broker.SaveOleanResult := {
     module := "Demo"
@@ -1703,6 +1737,37 @@ private def checkTypedErrorDataProjection : IO Unit := do
   let invalidParamsSync ← IO.ofExcept <| invalidParamsData.getObjVal? "sync"
   require "save rejection embedded sync matches the successful sync projection"
     (invalidParamsSync == successfulSync)
+
+  let boundedFailedSaveSync : Beam.Broker.SyncFileResult := {
+    sampleSyncResult with
+    diagnostics := {
+      counts := { error := 1, warning := 5 }
+      items := #[{
+        range := { start := { line := 2, character := 0 }, «end» := { line := 2, character := 4 } }
+        severity? := some .error
+        message := "type mismatch\n… [truncated] …\n⊢ Nat"
+        saveBlocking := true
+        completionBlocking := false
+        truncated := true
+      }]
+      omitted := 4
+    }
+  }
+  let boundedSyncErr ← expectToolError "bounded failed-save sync error projection" "invalidParams" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .save) <|
+      Beam.Broker.errorResponseFor .invalidParams "save rejected"
+        (some <| Beam.Broker.syncResultErrorData boundedFailedSaveSync)
+  let boundedErrData := boundedSyncErr.data?.getD Json.null
+  requireFieldAbsent "bounded failed-save error has no projection_error" "projection_error" boundedErrData
+  requireFieldAbsent "bounded failed-save error has no original_data" "original_data" boundedErrData
+  requirePublicSnakeCaseAt "bounded failed-save error" #[] boundedErrData
+  let boundedErrSync ← requireObjVal "bounded failed-save error" "sync" boundedErrData
+  let boundedErrDiags ← requireObjVal "bounded failed-save sync" "diagnostics" boundedErrSync
+  requireJsonInt "bounded failed-save sync preserves omitted" "omitted" 4 boundedErrDiags
+  let boundedErrItems ← IO.ofExcept <| boundedErrDiags.getObjValAs? (Array Json) "items"
+  let some boundedErrItem := boundedErrItems[0]?
+    | throw <| IO.userError "bounded failed-save sync lost its truncated item"
+  requireJsonBool "bounded failed-save sync preserves truncated=true" "truncated" true boundedErrItem
 
   let batchOnlyReason := "Lake module uses batch-only moreLeanArgs"
   let batchOnlyData := syncErrorData

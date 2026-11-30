@@ -218,14 +218,19 @@ private def checkWholesaleFallbackInferredEvidence : IO Unit := do
       result.diagnostics.items[0]?.map (·.saveBlocking) == some true &&
       result.diagnostics.items[1]?.map (·.saveBlocking) == some false)
 
+private def publicItemsArrayBytes (items : Array SyncDiagnostic) : Nat :=
+  (Json.arr (items.map syncDiagnosticPublicJson)).compress.utf8ByteSize
+
 private def checkMaxItemsBytesPrioritizesBlockers : IO Unit := do
-  let warning1 := diagnostic 0 0 1 (some .warning) (String.ofList (List.replicate 400 'w'))
-  let stickyErr := diagnostic 1 0 1 (some .error) (String.ofList (List.replicate 400 'e'))
-  let blocker := diagnostic 2 0 1 (some .error) (String.ofList (List.replicate 400 'b'))
-  let warning2 := diagnostic 3 0 1 (some .warning) (String.ofList (List.replicate 400 'x'))
+  let info := diagnostic 0 0 1 (some .information) (String.ofList (List.replicate 400 'i'))
+  let warning1 := diagnostic 1 0 1 (some .warning) (String.ofList (List.replicate 400 'w'))
+  let stickyErr := diagnostic 2 0 1 (some .error) (String.ofList (List.replicate 400 'e'))
+  let blocker := diagnostic 3 0 1 (some .error) (String.ofList (List.replicate 400 'b'))
+  let warning2 := diagnostic 4 0 1 (some .warning) (String.ofList (List.replicate 400 'x'))
   let readiness : SyncSaveReadiness := {
-    currentDiagnostics := #[warning1, stickyErr, blocker, warning2]
+    currentDiagnostics := #[info, warning1, stickyErr, blocker, warning2]
     diagnostics := #[
+      readinessDiag info,
       readinessDiag warning1,
       readinessDiag stickyErr,
       readinessDiag blocker (saveBlocking := true),
@@ -234,20 +239,24 @@ private def checkMaxItemsBytesPrioritizesBlockers : IO Unit := do
     saveReady := false
     saveReadyReason := "documentErrors"
   }
-  let blockerBytes := (toJson (readinessDiag blocker (saveBlocking := true)).diagnostic).compress.utf8ByteSize
-  let stickyBytes := (toJson (readinessDiag stickyErr).diagnostic).compress.utf8ByteSize
-  let cap := blockerBytes + stickyBytes + 16
+  let cap := publicItemsArrayBytes #[
+    (readinessDiag stickyErr).diagnostic,
+    (readinessDiag blocker (saveBlocking := true)).diagnostic,
+    (readinessDiag warning1).diagnostic
+  ]
   let result := mkSyncFileResult "Demo.lean" 10 .all readiness (maxItemsBytes? := some cap)
 
-  require "maxItemsBytes retains blocker and error in source order and omits warnings"
-    (result.diagnostics.items.size == 2 &&
+  require "maxItemsBytes enforces exact 4-tier priority (blockers > errors > warnings > info) in source order"
+    (result.diagnostics.items.size == 3 &&
       result.diagnostics.omitted == 2 &&
-      result.diagnostics.items[0]?.map (·.message) == some stickyErr.message &&
-      result.diagnostics.items[1]?.map (·.message) == some blocker.message &&
-      result.diagnostics.counts.total == 4)
+      result.diagnostics.items.map (·.message) == #[warning1.message, stickyErr.message, blocker.message] &&
+      result.diagnostics.items.all (fun d => !d.truncated) &&
+      publicItemsArrayBytes result.diagnostics.items <= cap &&
+      result.diagnostics.counts.total == 5)
 
 private def checkOversizedSingleBlockerRetainsTruncatedPreview : IO Unit := do
-  let hugeMessage := String.ofList (List.replicate 2000 'z')
+  let hugeMessage :=
+    "unsolved goals\n" ++ String.ofList (List.replicate 4000 'z') ++ "\n⊢ tail_marker"
   let blocker := diagnostic 4 2 9 (some .error) hugeMessage
   let smallWarning := diagnostic 1 0 3 (some .warning) "short warning"
   let readiness : SyncSaveReadiness := {
@@ -260,18 +269,19 @@ private def checkOversizedSingleBlockerRetainsTruncatedPreview : IO Unit := do
   let result := mkSyncFileResult "Demo.lean" 11 .all readiness (maxItemsBytes? := some cap)
   let some kept := result.diagnostics.items[0]?
     | throw <| IO.userError "oversized single blocker must retain a located preview"
-  let encodedBytes := (toJson kept).compress.utf8ByteSize + 3
-  require "oversized blocker is not displaced by a short warning and keeps located truncated preview"
+  require "oversized blocker is not displaced by a short warning and keeps single-truncated preview"
     (result.diagnostics.items.size == 1 &&
       result.diagnostics.omitted == 1 &&
       result.readiness.blockingErrorCount == 1 &&
       kept.saveBlocking &&
+      kept.truncated &&
       kept.range == blocker.fullRange &&
-      kept.message.contains "… [truncated]" &&
-      encodedBytes <= cap)
+      kept.message.startsWith "unsolved goals\n" &&
+      (kept.message.splitOn "… [truncated]").length == 2 &&
+      publicItemsArrayBytes result.diagnostics.items <= cap)
 
   -- Without blockers, an oversized warning does not displace shorter warnings that fit.
-  let hugeWarning := diagnostic 0 0 3 (some .warning) hugeMessage
+  let hugeWarning := diagnostic 0 0 3 (some .warning) (String.ofList (List.replicate 1800 'w'))
   let shortWarning1 := diagnostic 2 0 3 (some .warning) "first short warning"
   let shortWarning2 := diagnostic 3 0 3 (some .warning) "second short warning"
   let warningOnlyReadiness : SyncSaveReadiness := {
@@ -284,7 +294,152 @@ private def checkOversizedSingleBlockerRetainsTruncatedPreview : IO Unit := do
     mkSyncFileResult "Demo.lean" 11 .all warningOnlyReadiness (maxItemsBytes? := some 500)
   require "warning-only cap keeps fitting shorter warnings instead of truncating one giant warning"
     (warningOnlyResult.diagnostics.items.map (·.message) == #["first short warning", "second short warning"] &&
-      warningOnlyResult.diagnostics.omitted == 1)
+      warningOnlyResult.diagnostics.items.all (fun d => !d.truncated) &&
+      warningOnlyResult.diagnostics.omitted == 1 &&
+      publicItemsArrayBytes warningOnlyResult.diagnostics.items <= 500)
+
+private def checkPerMessageHeadTailTruncationAndBoundaries : IO Unit := do
+  -- 1. Head+tail 70/30 truncation preserves opening error header and closing goal target.
+  let hugeGoalError :=
+    "unsolved goals\ncase h\n" ++ String.ofList (List.replicate 4096 'a') ++ "\n⊢ final_goal_marker = 42"
+  let goalDiag := diagnostic 2 0 10 (some .error) hugeGoalError
+  let goalReadiness : SyncSaveReadiness := {
+    currentDiagnostics := #[goalDiag]
+    diagnostics := #[readinessDiag goalDiag (saveBlocking := true)]
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let goalResult := mkSyncFileResult "Demo.lean" 13 .errors goalReadiness
+  let some keptGoal := goalResult.diagnostics.items[0]?
+    | throw <| IO.userError "huge goal error missing"
+  require "head+tail truncation sets truncated=true, bounds JSON message <= 2 KiB, and preserves head & tail"
+    (goalResult.diagnostics.omitted == 0 &&
+      keptGoal.truncated &&
+      (Json.str keptGoal.message).compress.utf8ByteSize <= syncMaxDiagnosticMessageBytes &&
+      keptGoal.message.startsWith "unsolved goals\ncase h\n" &&
+      keptGoal.message.contains "\n… [truncated] …\n" &&
+      keptGoal.message.endsWith "\n⊢ final_goal_marker = 42")
+
+  -- 2. Exact boundary: 2046 ASCII chars -> 2048 JSON bytes (untouched); 2047 -> 2049 JSON bytes (truncated).
+  let exactMsg := String.ofList (List.replicate (syncMaxDiagnosticMessageBytes - 2) 'x')
+  let overMsg := String.ofList (List.replicate (syncMaxDiagnosticMessageBytes - 1) 'x')
+  let exactDiag := diagnostic 0 0 1 (some .error) exactMsg
+  let overDiag := diagnostic 1 0 1 (some .error) overMsg
+  let boundaryReadiness : SyncSaveReadiness := {
+    currentDiagnostics := #[exactDiag, overDiag]
+    diagnostics := #[readinessDiag exactDiag (saveBlocking := true), readinessDiag overDiag (saveBlocking := true)]
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let boundaryResult := mkSyncFileResult "Demo.lean" 14 .errors boundaryReadiness
+  let some exactItem := boundaryResult.diagnostics.items[0]?
+    | throw <| IO.userError "exact-fit item missing"
+  let some overItem := boundaryResult.diagnostics.items[1]?
+    | throw <| IO.userError "one-byte-over item missing"
+  require "exact 2 KiB JSON message is untouched with truncated=false"
+    (!exactItem.truncated && exactItem.message == exactMsg)
+  require "2 KiB + 1 byte JSON message is truncated to <= 2 KiB with truncated=true"
+    (overItem.truncated &&
+      (Json.str overItem.message).compress.utf8ByteSize <= syncMaxDiagnosticMessageBytes)
+
+  -- 3. JSON-escaped control chars, multibyte UTF-8, and literal marker text.
+  let markerText := "user note mentioning … [truncated] literally"
+  let markerDiag := diagnostic 0 0 1 (some .warning) markerText
+  let escapedChunk :=
+    "\"\\/\n\r\t" ++ String.singleton (Char.ofNat 0) ++ String.singleton (Char.ofNat 0x1f) ++ "é⊢🔥"
+  let escapedHuge :=
+    "type mismatch: " ++ String.join (List.replicate 200 escapedChunk) ++ "\n⊢ 🔥_end"
+  let escapedDiag := diagnostic 1 0 1 (some .error) escapedHuge
+  let stressReadiness : SyncSaveReadiness := {
+    currentDiagnostics := #[markerDiag, escapedDiag]
+    diagnostics := #[readinessDiag markerDiag, readinessDiag escapedDiag (saveBlocking := true)]
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let stressResult := mkSyncFileResult "Demo.lean" 15 .all stressReadiness
+  let some keptMarker := stressResult.diagnostics.items[0]?
+    | throw <| IO.userError "literal marker diagnostic missing"
+  let some keptEscaped := stressResult.diagnostics.items[1]?
+    | throw <| IO.userError "escaped huge diagnostic missing"
+  require "literal truncation marker in fitting message does not set truncated=true"
+    (!keptMarker.truncated && keptMarker.message == markerText)
+  require "escaped control chars and multibyte UTF-8 stay strictly <= 2 KiB JSON bytes and round-trip"
+    (keptEscaped.truncated &&
+      (Json.str keptEscaped.message).compress.utf8ByteSize <= syncMaxDiagnosticMessageBytes &&
+      keptEscaped.message.startsWith "type mismatch: " &&
+      keptEscaped.message.endsWith "\n⊢ 🔥_end" &&
+      (Json.parse (syncDiagnosticPublicJson keptEscaped).compress).isOk)
+
+private def checkMultiBlockerPreservationAndTotalBudget : IO Unit := do
+  -- 5 huge 10 KiB blockers + 10 warnings: per-item cap lets all 5 blockers survive under 16 KiB.
+  let mut diags : Array Diagnostic := #[]
+  let mut entries : Array SyncReadinessDiagnostic := #[]
+  for i in [:5] do
+    let msg := s!"blocker #{i}\n" ++ String.ofList (List.replicate 10000 'b') ++ s!"\n⊢ goal_{i}"
+    let d := diagnostic i 0 5 (some .error) msg
+    diags := diags.push d
+    entries := entries.push (readinessDiag d (saveBlocking := true))
+  for i in [:10] do
+    let d := diagnostic (10 + i) 0 5 (some .warning) s!"warning #{i}"
+    diags := diags.push d
+    entries := entries.push (readinessDiag d)
+  let readiness5 : SyncSaveReadiness := {
+    currentDiagnostics := diags
+    diagnostics := entries
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let result5 := mkSyncFileResult "Demo.lean" 16 .all readiness5
+  let keptBlockers5 := result5.diagnostics.items.filter (·.saveBlocking)
+  require "per-item 2 KiB cap preserves all 5 huge blockers under 16 KiB total budget"
+    (keptBlockers5.size == 5 &&
+      keptBlockers5.all (·.truncated) &&
+      publicItemsArrayBytes result5.diagnostics.items <= syncMaxDiagnosticBytes &&
+      result5.diagnostics.counts.error == 5 &&
+      result5.diagnostics.counts.warning == 10 &&
+      result5.readiness.blockingErrorCount == 5)
+
+  -- 20 huge 10 KiB blockers: total compact public JSON stays <= 16 KiB with exact omitted & counts.
+  let mut manyDiags : Array Diagnostic := #[]
+  let mut manyEntries : Array SyncReadinessDiagnostic := #[]
+  for i in [:20] do
+    let msg := s!"huge blocker #{i}\n" ++ String.ofList (List.replicate 10000 'e') ++ s!"\n⊢ goal_{i}"
+    let d := diagnostic i 0 5 (some .error) msg
+    manyDiags := manyDiags.push d
+    manyEntries := manyEntries.push (readinessDiag d (saveBlocking := true))
+  let readiness20 : SyncSaveReadiness := {
+    currentDiagnostics := manyDiags
+    diagnostics := manyEntries
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let result20 := mkSyncFileResult "Demo.lean" 17 .errors readiness20
+  require "20 huge blockers stay <= 16 KiB public JSON with exact omitted and complete counts"
+    (publicItemsArrayBytes result20.diagnostics.items <= syncMaxDiagnosticBytes &&
+      result20.diagnostics.items.size >= 6 &&
+      result20.diagnostics.items.size < 20 &&
+      result20.diagnostics.omitted == 20 - result20.diagnostics.items.size &&
+      result20.diagnostics.counts.error == 20 &&
+      result20.readiness.blockingErrorCount == 20)
+
+private def checkImpossiblePreviewBudgetOmitsSafely : IO Unit := do
+  let blocker := diagnostic 0 0 5 (some .error) "cannot fit in 20 bytes"
+  let warning := diagnostic 1 0 5 (some .warning) "w"
+  let readiness : SyncSaveReadiness := {
+    currentDiagnostics := #[blocker, warning]
+    diagnostics := #[readinessDiag blocker (saveBlocking := true), readinessDiag warning]
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let result := mkSyncFileResult "Demo.lean" 18 .all readiness (maxItemsBytes? := some 20)
+  require "impossible preview budget omits cleanly without exceeding cap or losing counts/readiness"
+    (result.diagnostics.items.isEmpty &&
+      result.diagnostics.omitted == 2 &&
+      publicItemsArrayBytes result.diagnostics.items <= 20 &&
+      result.diagnostics.counts.error == 1 &&
+      result.diagnostics.counts.warning == 1 &&
+      result.readiness.blockingErrorCount == 1 &&
+      !result.readiness.saveReady)
 
 private def checkBrokerFallbackDeduplicatesInformationIncompleteBarrier : IO Unit := do
   let msg := "Failed to build module dependencies."
@@ -323,6 +478,9 @@ def main : IO Unit := do
   checkWholesaleFallbackInferredEvidence
   checkMaxItemsBytesPrioritizesBlockers
   checkOversizedSingleBlockerRetainsTruncatedPreview
+  checkPerMessageHeadTailTruncationAndBoundaries
+  checkMultiBlockerPreservationAndTotalBudget
+  checkImpossiblePreviewBudgetOmitsSafely
   checkBrokerFallbackDeduplicatesInformationIncompleteBarrier
 
 end BeamTest.Broker.SyncResultTest

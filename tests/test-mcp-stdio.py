@@ -3629,6 +3629,16 @@ def run_diagnostic_overflow(repo_root, fixture_root, timeout):
             expect_result(client.read_response(blocker))
             result = expect_result(client.read_response(sync))
             require(result.get("isError") is not True, result)
+            structured = result.get("structuredContent", {})
+            diags = structured.get("diagnostics", {})
+            require(diags.get("counts", {}).get("error") == 150,
+                    f"expected complete error count 150 on ManyErrors.lean: {diags}")
+            items = diags.get("items", [])
+            omitted = diags.get("omitted", 0)
+            items_bytes = len(json.dumps(items, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+            require(omitted > 0 and len(items) + omitted == 150 and items_bytes <= 16 * 1024,
+                    f"expected terminal diagnostics.items bounded to 16 KiB with exact omitted: "
+                    f"len={len(items)} omitted={omitted} bytes={items_bytes}")
             output = result.get("_meta", {}).get("lean-beam/output", {})
             require(output.get("diagnostics_omitted", 0) > 0,
                     f"slow diagnostic reader did not receive an omission report: {output}")

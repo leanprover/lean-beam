@@ -592,12 +592,11 @@ Lean/LSP payloads embedded in a result retain their protocol-defined shape.
 
 Known-empty collections are present as empty arrays (`diagnostics.items` and
 `readiness.blocking_messages` are always present). Optional fields are omitted when they do not
-apply—for example, `diagnostics.omitted` appears only when a `save` / `close-save` sync payload
-dropped items to stay under the 1 MiB diagnostic-items cap (or under MCP stdout backpressure), and
+apply—for example, `diagnostics.omitted` appears only when `diagnostics.items` omitted selected
+items to stay under its 16 KiB compact public JSON budget (or under MCP save-receipt stdout
+backpressure), `truncated: true` appears on an item only when its `message` was clipped, and
 `readiness.blocking_evidence_inferred` appears only when `save_blocking` had to be inferred on
-fallback. If a single blocker alone exceeds the 1 MiB cap, Beam keeps a truncated located preview
-in `diagnostics.items` rather than dropping it. CLI JSON is compact by default; `--pretty`
-changes whitespace only. MCP remains compact.
+fallback. CLI JSON is compact by default; `--pretty` changes whitespace only. MCP remains compact.
 The machine-facing readiness fields are:
 
 - `readiness.save_ready`
@@ -618,8 +617,22 @@ diagnostic. It can therefore differ from `diagnostics.counts.error`. Warning cou
 once, under `diagnostics.counts.warning`.
 
 Each located diagnostic appears once in `diagnostics.items` with `range`, `severity`, multiline
-`message` preserving Lean's line breaks, `save_blocking`, and `completion_blocking` (omitting
-redundant `path`, `uri`, and `version` already present on the enclosing result).
+`message` preserving Lean's line breaks, `save_blocking`, `completion_blocking`, and optional
+`truncated: true` when `message` was clipped (omitting redundant `path`, `uri`, and `version`
+already present on the enclosing result). Across `sync`, `refresh`, `save`, and `close-save`
+(including failed-save `error.data.sync`), each item's JSON-encoded `message` is capped at 2 KiB
+(using a 70/30 head+tail split with `\n… [truncated] …\n` when budget allows so opening error
+headers and closing goal targets survive, falling back to head-only for small previews), and the
+compact public `diagnostics.items` JSON array is capped at 16 KiB. When selected diagnostics exceed
+16 KiB, Beam packs them in four priority tiers—blockers (`save_blocking` or `completion_blocking`),
+non-blocking errors, warnings, then information/hint/unknown—and restores kept items to producer
+order. Blockers are prioritized first rather than guaranteed never omitted if blockers alone exceed
+16 KiB; if even the top-priority blocker exceeds the total budget, Beam retains a single located
+truncated preview (or omits cleanly if even that cannot fit). Because silent save-blocking errors
+can appear in `items` or `omitted` while excluded from visible `counts`, read `diagnostics.omitted`
+directly rather than computing `counts.total - items.length`. Live diagnostic streams and
+`syncBarrierIncomplete` `error.data.completion_blocking_diagnostics` are not subject to this
+`diagnostics.items` bound.
 `blocking_messages` contains command-only blockers without a corresponding frontend diagnostic,
 such as deferred compilation; it does not repeat located errors. Identical messages at different
 source locations remain separate items in `diagnostics.items`.
@@ -636,11 +649,13 @@ against previous responses. Clients that need comparisons should retain the prev
 care about and compare it explicitly.
 
 - `path` and `version`: the synced document described by the result
-- `diagnostics.counts`: current user-facing diagnostic counts by severity and total
+- `diagnostics.counts`: complete current user-facing diagnostic counts by severity and total
 - `diagnostics.items`: unified same-document diagnostics selected by `diagnostics` (`"errors"` or
-  `"all"`), always retaining blockers (`save_blocking` / `completion_blocking`)
-- `diagnostics.omitted` (when `> 0`): count of items dropped from a committed save receipt to stay
-  within the response-size safety cap
+  `"all"`), bounded to 16 KiB compact public JSON (2 KiB per JSON-encoded `message`, marking clipped
+  entries with `truncated: true`), prioritizing blockers first
+- `diagnostics.omitted` (when `> 0`): count of selected diagnostics omitted to stay within the
+  16 KiB `diagnostics.items` budget (or omitted from a committed MCP save receipt under stdout
+  backpressure)
 - `readiness`: the current save-readiness verdict and command-only blocking messages
 
 Successful CLI and MCP saves repeat the synced document's top-level `path` and `version`, add

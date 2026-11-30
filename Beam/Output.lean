@@ -200,19 +200,12 @@ private def runAtResultJson (result : RunAtBrokerResult) : Json := Json.mkObj <|
   | some handle => [("next_handle", toJson handle)]
   | none => [])
 
-private def diagnosticSeverityName : Option Lean.Lsp.DiagnosticSeverity → String
-  | some .error => "error"
-  | some .warning => "warning"
-  | some .information => "information"
-  | some .hint => "hint"
-  | none => "unknown"
-
 /-- Project a broker diagnostic onto the transport-neutral diagnostic representation. -/
 def diagnosticJson (diagnostic : Beam.Broker.StreamDiagnostic) : Json := Json.mkObj <|
   [
     ("path", toJson diagnostic.path),
     ("uri", toJson diagnostic.uri),
-    ("severity", toJson <| diagnosticSeverityName diagnostic.severity?),
+    ("severity", toJson <| Beam.Broker.diagnosticSeverityName diagnostic.severity?),
     ("range", toJson diagnostic.range),
     ("message", toJson diagnostic.message),
     ("completion_blocking", toJson diagnostic.completionBlocking)
@@ -224,13 +217,8 @@ def diagnosticJson (diagnostic : Beam.Broker.StreamDiagnostic) : Json := Json.mk
   | some version => [("version", toJson version)]
   | none => [])
 
-private def syncDiagnosticJson (diagnostic : Beam.Broker.SyncDiagnostic) : Json := Json.mkObj [
-  ("range", toJson diagnostic.range),
-  ("severity", toJson <| diagnosticSeverityName diagnostic.severity?),
-  ("message", toJson diagnostic.message),
-  ("save_blocking", toJson diagnostic.saveBlocking),
-  ("completion_blocking", toJson diagnostic.completionBlocking)
-]
+private def syncDiagnosticJson (diagnostic : Beam.Broker.SyncDiagnostic) : Json :=
+  Beam.Broker.syncDiagnosticPublicJson diagnostic
 
 private def blockingMessageJson (message : Beam.Broker.SyncBlockingCommandMessage) : Json := Json.mkObj [
   ("message", toJson message.message),

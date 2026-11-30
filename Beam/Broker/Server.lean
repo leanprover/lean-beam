@@ -2368,7 +2368,6 @@ private def saveOleanCore
       barrierOutcome.completionDiagnostics barrierProgress?
   let relPath := Beam.pathRelativeToRootOrSelf started.document.session.root path
   let syncResult := mkSyncFileResult relPath started.document.version diagnosticScope saveReadiness
-    (maxItemsBytes? := some saveReceiptMaxDiagnosticBytes)
   -- Reject unsupported compilation before preparing outputs or invalidating the prior trace.
   if !saveReadiness.saveReady &&
       saveReadiness.saveReadyReason == Beam.LSP.Save.saveReadinessDeferredCompilationReason then
