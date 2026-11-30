@@ -688,7 +688,7 @@ private def todoItemJson (item : Beam.LSP.Todo.TodoItem) : Json := Json.mkObj <|
   | some message => [("message", toJson message)]
   | none => []) ++
   (match item.severity? with
-  | some severity => [("severity", toJson <| diagnosticSeverityName (some severity))]
+  | some severity => [("severity", toJson <| Beam.Broker.diagnosticSeverityName (some severity))]
   | none => []) ++
   (match item.codeAction? with
   | some codeAction => [("code_action", toJson codeAction)]
