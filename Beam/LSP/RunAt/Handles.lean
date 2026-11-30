@@ -25,7 +25,7 @@ structure Handle where
   deriving FromJson, ToJson
 
 inductive StoredHandleState where
-  | command (snapshot : Snapshots.Snapshot)
+  | command (snapshot : Snapshots.Snapshot) (shadowPrefix : String := "")
   | proof (snapshot : ProofSnapshot)
 
 structure StoredHandle where

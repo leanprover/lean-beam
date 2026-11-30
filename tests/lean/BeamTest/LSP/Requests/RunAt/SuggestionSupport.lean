@@ -29,7 +29,10 @@ private def validBoundary (source : String) (pos : String.Pos.Raw) : Bool :=
 /-- Inspect the actual typed suggestion edits before the public response renders message text. -/
 elab "check_probe_suggestion " expectedPrefix:str " in " tac:tactic : tactic => do
   let map ← getFileMap
-  unless map.source.startsWith expectedPrefix.getString do
+  let some expected := tac.raw.getRange? | throwError "tactic has no source range"
+  let some argStart := expectedPrefix.raw.getPos? | throwError "expected prefix argument has no source position"
+  -- Check strictly before the quoted argument so it cannot match itself.
+  unless (String.Pos.Raw.extract map.source 0 argStart).contains expectedPrefix.getString do
     throwError "probe file map does not contain its speculative text"
   unless (← readThe Core.Context).fileName == "<runAt>" do
     throwError "probe file name differs from its parser input"
@@ -40,7 +43,6 @@ elab "check_probe_suggestion " expectedPrefix:str " in " tac:tactic : tactic => 
     (fun edits tree => edits ++ suggestionEdits tree) #[]
   if edits.isEmpty then
     throwError "tactic produced no typed suggestion edits"
-  let some expected := tac.raw.getRange? | throwError "tactic has no source range"
   unless validBoundary map.source expected.start && validBoundary map.source expected.stop do
     throwError "tactic range is not a valid UTF-8 range in the speculative source"
   for edit in edits do
