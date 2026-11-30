@@ -787,6 +787,14 @@ private def checkCrossSurfaceResultParity : IO Unit := do
   for rendered in #[Beam.orderedJsonCompact cliBounded, Beam.orderedJsonPretty cliBounded] do
     let parsed ← IO.ofExcept <| Json.parse rendered
     require "ordered JSON preserves bounded sync diagnostics" (parsed == cliBounded)
+  let boundedEnvelope := Beam.Mcp.callToolResult mcpBounded
+  let boundedContent ← IO.ofExcept <| boundedEnvelope.getObjValAs? (Array Json) "content"
+  let some boundedTextBlock := boundedContent[0]?
+    | throw <| IO.userError "bounded MCP content block missing"
+  let boundedText ← IO.ofExcept <| boundedTextBlock.getObjValAs? String "text"
+  require "bounded MCP content text matches ordered compact JSON and parses back to structuredContent"
+    (boundedText == Beam.orderedJsonCompact mcpBounded &&
+      (← IO.ofExcept <| Json.parse boundedText) == mcpBounded)
 
   let sampleSave : Beam.Broker.SaveOleanResult := {
     module := "Demo"

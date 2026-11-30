@@ -445,8 +445,9 @@ diagnostic output to warnings, information, and hints.
 
 Beam omits Lean's silent messages, such as `Goals accomplished!`, from diagnostic streams, visible
 diagnostic counts, `lean_todo`, and `runAt` messages. This rule is independent of `diagnostics`:
-`"all"` does not reveal non-blocking silent messages, while a silent save-blocking error still
-appears in `diagnostics.items` with `save_blocking: true` and counts toward
+`"all"` does not reveal non-blocking silent messages, while a silent save-blocking error remains
+eligible at highest priority in `diagnostics.items` with `save_blocking: true` (subject to the
+16 KiB payload budget and MCP save-receipt compaction) and counts toward
 `readiness.blocking_error_count`.
 
 For `runAt` and handle continuations, silence controls presentation rather than success. A remaining

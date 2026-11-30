@@ -185,7 +185,7 @@ private def goalsModeField : String × Json :=
 
 private def diagnosticsField : String × Json :=
   ("diagnostics", Beam.JsonSchema.enumString
-    "Diagnostics for diagnostics.items (bounded, blockers first) and live logs: errors (default) or all."
+    "Diagnostics for diagnostics.items (bounded, blockers first) and live logs: errors (default) or all (adds warnings/info/hints)."
     #["errors", "all"])
 
 private def codeActionField : String × Json :=

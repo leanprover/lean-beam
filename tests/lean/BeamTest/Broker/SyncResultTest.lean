@@ -277,8 +277,39 @@ private def checkOversizedSingleBlockerRetainsTruncatedPreview : IO Unit := do
       kept.truncated &&
       kept.range == blocker.fullRange &&
       kept.message.startsWith "unsolved goals\n" &&
+      kept.message.endsWith "\n⊢ tail_marker" &&
       (kept.message.splitOn "… [truncated]").length == 2 &&
       publicItemsArrayBytes result.diagnostics.items <= cap)
+
+  -- Verify single truncation directly from original text (no double truncation):
+  -- With maxMessageBytes=200 (inner=198 >= 23+128), per-item 70/30 clipping keeps only 122 head
+  -- bytes; with total preview message budget=150 (inner=148 < 23+128 -> head-only), fitting from
+  -- the original keeps 148 - 17 = 131 head bytes + one marker, proving it did not re-clip the
+  -- 200-byte version.
+  let distinctHead :=
+    String.ofList ((List.range 260).map fun idx => Char.ofNat ('a'.toNat + (idx % 26)))
+  let antiDoubleDiag := diagnostic 0 0 1 (some .error) distinctHead
+  let antiDoubleBlocker := (readinessDiag antiDoubleDiag (saveBlocking := true)).diagnostic
+  let skeletonBytes :=
+    (syncDiagnosticPublicJson { antiDoubleBlocker with message := "", truncated := true }).compress.utf8ByteSize
+  let previewCap := skeletonBytes + 150
+  let antiDoubleReadiness : SyncSaveReadiness := {
+    currentDiagnostics := #[antiDoubleDiag]
+    diagnostics := #[readinessDiag antiDoubleDiag (saveBlocking := true)]
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let antiDoubleResult :=
+    mkSyncFileResult "Demo.lean" 11 .errors antiDoubleReadiness
+      (maxItemsBytes? := some previewCap) (maxMessageBytes? := some 200)
+  let some antiDoubleKept := antiDoubleResult.diagnostics.items[0]?
+    | throw <| IO.userError "anti-double-truncation preview missing"
+  let expectedHead131 := String.ofList ((List.range 131).map fun idx => Char.ofNat ('a'.toNat + (idx % 26)))
+  require "oversized blocker preview clips from original message once rather than double-truncating"
+    (antiDoubleKept.truncated &&
+      antiDoubleKept.message == expectedHead131 ++ "\n… [truncated]" &&
+      (antiDoubleKept.message.splitOn "… [truncated]").length == 2 &&
+      publicItemsArrayBytes antiDoubleResult.diagnostics.items <= previewCap)
 
   -- Without blockers, an oversized warning does not displace shorter warnings that fit.
   let hugeWarning := diagnostic 0 0 3 (some .warning) (String.ofList (List.replicate 1800 'w'))
@@ -363,12 +394,16 @@ private def checkPerMessageHeadTailTruncationAndBoundaries : IO Unit := do
     | throw <| IO.userError "escaped huge diagnostic missing"
   require "literal truncation marker in fitting message does not set truncated=true"
     (!keptMarker.truncated && keptMarker.message == markerText)
+  let parsedEscaped ← expectOk "escaped public diagnostic parses back as JSON" <|
+    Json.parse (syncDiagnosticPublicJson keptEscaped).compress
+  let decodedEscapedMsg ← expectOk "escaped public diagnostic message decodes cleanly" <|
+    parsedEscaped.getObjValAs? String "message"
   require "escaped control chars and multibyte UTF-8 stay strictly <= 2 KiB JSON bytes and round-trip"
     (keptEscaped.truncated &&
       (Json.str keptEscaped.message).compress.utf8ByteSize <= syncMaxDiagnosticMessageBytes &&
       keptEscaped.message.startsWith "type mismatch: " &&
       keptEscaped.message.endsWith "\n⊢ 🔥_end" &&
-      (Json.parse (syncDiagnosticPublicJson keptEscaped).compress).isOk)
+      decodedEscapedMsg == keptEscaped.message)
 
 private def checkMultiBlockerPreservationAndTotalBudget : IO Unit := do
   -- 5 huge 10 KiB blockers + 10 warnings: per-item cap lets all 5 blockers survive under 16 KiB.
@@ -423,6 +458,7 @@ private def checkMultiBlockerPreservationAndTotalBudget : IO Unit := do
       result20.readiness.blockingErrorCount == 20)
 
 private def checkImpossiblePreviewBudgetOmitsSafely : IO Unit := do
+  -- 1. Budgets below any object (including < 2 bytes for `[]`) omit cleanly without losing counts/readiness.
   let blocker := diagnostic 0 0 5 (some .error) "cannot fit in 20 bytes"
   let warning := diagnostic 1 0 5 (some .warning) "w"
   let readiness : SyncSaveReadiness := {
@@ -431,15 +467,39 @@ private def checkImpossiblePreviewBudgetOmitsSafely : IO Unit := do
     saveReady := false
     saveReadyReason := "documentErrors"
   }
-  let result := mkSyncFileResult "Demo.lean" 18 .all readiness (maxItemsBytes? := some 20)
-  require "impossible preview budget omits cleanly without exceeding cap or losing counts/readiness"
-    (result.diagnostics.items.isEmpty &&
-      result.diagnostics.omitted == 2 &&
-      publicItemsArrayBytes result.diagnostics.items <= 20 &&
-      result.diagnostics.counts.error == 1 &&
-      result.diagnostics.counts.warning == 1 &&
-      result.readiness.blockingErrorCount == 1 &&
-      !result.readiness.saveReady)
+  for tinyCap in #[20, 1, 0] do
+    let result := mkSyncFileResult "Demo.lean" 18 .all readiness (maxItemsBytes? := some tinyCap)
+    require s!"tiny budget {tinyCap} omits cleanly without losing counts/readiness"
+      (result.diagnostics.items.isEmpty &&
+        result.diagnostics.omitted == 2 &&
+        result.diagnostics.counts.error == 1 &&
+        result.diagnostics.counts.warning == 1 &&
+        result.readiness.blockingErrorCount == 1 &&
+        !result.readiness.saveReady)
+
+  -- 2. When the top-priority blocker's preview skeleton + marker cannot fit, fall through to pack
+  -- smaller later candidates that do fit within `maxItemsBytes`.
+  let highLocBlocker := diagnostic 100000 100000 200000 (some .error) (String.ofList (List.replicate 500 'b'))
+  let shortWarning := diagnostic 0 0 1 (some .warning) "ok"
+  let shortWarningDiag := (readinessDiag shortWarning).diagnostic
+  let exactWarningCap := publicItemsArrayBytes #[shortWarningDiag]
+  let fallbackReadiness : SyncSaveReadiness := {
+    currentDiagnostics := #[highLocBlocker, shortWarning]
+    diagnostics := #[readinessDiag highLocBlocker (saveBlocking := true), readinessDiag shortWarning]
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  let fallbackResult :=
+    mkSyncFileResult "Demo.lean" 19 .all fallbackReadiness (maxItemsBytes? := some exactWarningCap)
+  require "impossible blocker preview falls through to pack a shorter fitting warning"
+    (fallbackResult.diagnostics.items.size == 1 &&
+      fallbackResult.diagnostics.items[0]?.map (·.message) == some "ok" &&
+      fallbackResult.diagnostics.omitted == 1 &&
+      publicItemsArrayBytes fallbackResult.diagnostics.items <= exactWarningCap &&
+      fallbackResult.diagnostics.counts.error == 1 &&
+      fallbackResult.diagnostics.counts.warning == 1 &&
+      fallbackResult.readiness.blockingErrorCount == 1 &&
+      !fallbackResult.readiness.saveReady)
 
 private def checkBrokerFallbackDeduplicatesInformationIncompleteBarrier : IO Unit := do
   let msg := "Failed to build module dependencies."

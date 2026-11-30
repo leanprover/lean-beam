@@ -5,6 +5,7 @@ Author: Emilio J. Gallego Arias
 -/
 
 import Beam.Broker.Protocol
+import Beam.Broker.SyncResult
 import BeamTest.Broker.TestUtil
 import Lean
 
@@ -326,6 +327,92 @@ def main : IO Unit := do
       workspaceId? := some testWorkspaceId
     }
     expectNoTrackedLeanDoc openDocsPayload "SaveSmoke/B.lean"
+
+    -- Exercise default 16 KiB / 2 KiB diagnostic payload bounds across real save, refused save,
+    -- and close-save paths.
+    let pad180 := String.ofList (List.replicate 180 'a')
+    let writeOverBudgetWarnings (tag : String) (withHugeError : Bool) : IO Unit := do
+      let mut lines : Array String := #[
+        s!"-- {tag}",
+        "def bVal : Nat := 1",
+        "def final_goal_marker : Nat := 0"
+      ]
+      for i in [:35] do
+        lines := lines.push s!"def warn_{i} (unused_w{i}_{pad180} : Nat) : Nat := 0"
+      if withHugeError then
+        lines := lines.push "set_option linter.unusedVariables false in"
+        lines := lines.push "theorem huge_err"
+        for i in [:25] do
+          lines := lines.push s!"    (p{i}_{pad180} : Nat)"
+        lines := lines.push "    : final_goal_marker = 42 := by"
+        lines := lines.push "  skip"
+      IO.FS.writeFile (root / "SaveSmoke" / "B.lean") (String.intercalate "\n" lines.toList ++ "\n")
+    let publicItemsBytes (items : Array Beam.Broker.SyncDiagnostic) : Nat :=
+      (Json.arr (items.map Beam.Broker.syncDiagnosticPublicJson)).compress.utf8ByteSize
+
+    writeOverBudgetWarnings "bounded save" false
+    let boundedSavePayload ← expectOk <| ← runClient endpoint {
+      payload := .saveOlean { path := "SaveSmoke/B.lean", diagnostics? := some .all }
+    }
+    let boundedSaveVersion ← IO.ofExcept <| boundedSavePayload.getObjValAs? Nat "version"
+    let boundedSaveSync ← expectSyncVerdict "bounded save_olean" boundedSavePayload boundedSaveVersion true
+    if publicItemsBytes boundedSaveSync.diagnostics.items > Beam.Broker.syncMaxDiagnosticBytes ||
+        boundedSaveSync.diagnostics.counts.warning != 35 ||
+        boundedSaveSync.diagnostics.counts.error != 0 ||
+        boundedSaveSync.diagnostics.omitted == 0 ||
+        boundedSaveSync.diagnostics.items.size + boundedSaveSync.diagnostics.omitted != 35 then
+      throw <| IO.userError
+        s!"expected bounded save_olean receipt <= 16 KiB with exact omitted and 35 warnings, got {(toJson boundedSaveSync).compress}"
+
+    writeOverBudgetWarnings "bounded refused save" true
+    let boundedRefusedResp ← runClient endpoint {
+      payload := .saveOlean { path := "SaveSmoke/B.lean", diagnostics? := some .all }
+    }
+    expectErrCode boundedRefusedResp "invalidParams"
+    let some boundedRefusedErr := boundedRefusedResp.error?
+      | throw <| IO.userError "bounded refused save missing error payload"
+    let boundedRefusedSync ← expectErrorSyncVerdict "bounded refused save_olean" boundedRefusedErr false
+    let some refusedBlocker := boundedRefusedSync.diagnostics.items.find? (·.saveBlocking)
+      | throw <| IO.userError "bounded refused save lost the save-blocking error"
+    if publicItemsBytes boundedRefusedSync.diagnostics.items > Beam.Broker.syncMaxDiagnosticBytes ||
+        boundedRefusedSync.diagnostics.counts.error != 1 ||
+        boundedRefusedSync.diagnostics.counts.warning != 35 ||
+        boundedRefusedSync.diagnostics.omitted == 0 ||
+        boundedRefusedSync.diagnostics.items.size + boundedRefusedSync.diagnostics.omitted != 36 ||
+        !refusedBlocker.truncated ||
+        (Json.str refusedBlocker.message).compress.utf8ByteSize > Beam.Broker.syncMaxDiagnosticMessageBytes ||
+        !refusedBlocker.message.startsWith "unsolved goals\n" ||
+        !refusedBlocker.message.contains "\n… [truncated] …\n" ||
+        !refusedBlocker.message.endsWith "⊢ final_goal_marker = 42" then
+      throw <| IO.userError
+        s!"expected bounded refused save_olean error.data.sync <= 16 KiB with truncated head+tail blocker, got {(toJson boundedRefusedSync).compress}"
+
+    writeOverBudgetWarnings "bounded close-save" false
+    let boundedClosePayload ← expectOk <| ← runClient endpoint {
+      payload := .close {
+        path := "SaveSmoke/B.lean"
+        saveArtifacts? := some true
+        diagnostics? := some .all
+      }
+    }
+    let boundedCloseClosed ← IO.ofExcept <| boundedClosePayload.getObjValAs? Bool "closed"
+    if !boundedCloseClosed then
+      throw <| IO.userError s!"expected bounded close-save closed = true, got {boundedClosePayload.compress}"
+    let boundedCloseSaved ← IO.ofExcept <| boundedClosePayload.getObjVal? "saved"
+    let boundedCloseVersion ← IO.ofExcept <| boundedCloseSaved.getObjValAs? Nat "version"
+    let boundedCloseSync ← expectSyncVerdict "bounded close-save" boundedCloseSaved boundedCloseVersion true
+    if publicItemsBytes boundedCloseSync.diagnostics.items > Beam.Broker.syncMaxDiagnosticBytes ||
+        boundedCloseSync.diagnostics.counts.warning != 35 ||
+        boundedCloseSync.diagnostics.counts.error != 0 ||
+        boundedCloseSync.diagnostics.omitted == 0 ||
+        boundedCloseSync.diagnostics.items.size + boundedCloseSync.diagnostics.omitted != 35 then
+      throw <| IO.userError
+        s!"expected bounded close-save receipt <= 16 KiB with exact omitted and 35 warnings, got {(toJson boundedCloseSync).compress}"
+    let openDocsAfterBoundedClose ← expectOk <| ← runClient endpoint {
+      Beam.Broker.Request.openDocs with
+      workspaceId? := some testWorkspaceId
+    }
+    expectNoTrackedLeanDoc openDocsAfterBoundedClose "SaveSmoke/B.lean"
 
     discard <| expectOk (← runClient endpoint Beam.Broker.Request.shutdown)
   finally

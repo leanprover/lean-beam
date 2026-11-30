@@ -267,6 +267,21 @@ private def runBoundedDiagnosticsSyncSmoke
         blocker.message.contains "\n… [truncated] …\n" &&
         blocker.message.endsWith "⊢ final_goal_marker = 42")
 
+    let refreshResp ← runClient endpoint {
+      payload := .refreshFile { path := relPath, diagnostics? := some .all }
+    }
+    let refreshRes ← requireSyncFileResult "bounded diagnostics=all refresh_file" (← expectOk refreshResp)
+    let refreshPublicBytes :=
+      (Json.arr (refreshRes.diagnostics.items.map Beam.Broker.syncDiagnosticPublicJson)).compress.utf8ByteSize
+    require "bounded refresh_file matches sync_file bounds, counts, and truncated blocker"
+      (refreshPublicBytes <= Beam.Broker.syncMaxDiagnosticBytes &&
+        refreshRes.diagnostics.counts.error == 1 &&
+        refreshRes.diagnostics.counts.warning == 35 &&
+        refreshRes.diagnostics.omitted > 0 &&
+        refreshRes.diagnostics.items.size + refreshRes.diagnostics.omitted == 36 &&
+        refreshRes.diagnostics.items.any fun d =>
+          d.saveBlocking && d.truncated && d.message.endsWith "⊢ final_goal_marker = 42")
+
     let errorsResp ← runClient endpoint {
       payload := .syncFile { path := relPath }
     }

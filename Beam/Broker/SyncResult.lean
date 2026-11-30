@@ -191,42 +191,43 @@ private def applyDiagnosticBounds
     (maxMessageBytes? : Option Nat)
     (originals : Array SyncDiagnostic) : Array SyncDiagnostic × Nat := Id.run do
   -- First apply per-item message truncation, retaining original messages alongside for small-cap
-  -- blocker preview without double truncation.
-  let mut prepared : Array (Nat × SyncDiagnostic × SyncDiagnostic) := #[]
+  -- blocker preview without double truncation, and measuring each public item's byte size once.
+  let mut prepared : Array (Nat × SyncDiagnostic × SyncDiagnostic × Nat) := #[]
   for i in [:originals.size] do
     let orig := originals[i]!
     if let some capped := capSingleMessage maxMessageBytes? orig then
-      prepared := prepared.push (i, orig, capped)
+      prepared := prepared.push (i, orig, capped, syncDiagnosticPublicBytes capped)
   let droppedByMessageCap := originals.size - prepared.size
   match maxItemsBytes? with
   | none =>
-      return (prepared.map (fun (_, _, capped) => capped), droppedByMessageCap)
+      return (prepared.map (fun (_, _, capped, _) => capped), droppedByMessageCap)
   | some maxBytes =>
       if prepared.isEmpty then
         return (#[], droppedByMessageCap)
       let mut totalBytes := 2
       for k in [:prepared.size] do
-        let (_, _, item) := prepared[k]!
-        totalBytes := totalBytes + (if k > 0 then 1 else 0) + syncDiagnosticPublicBytes item
+        let (_, _, _, itemBytes) := prepared[k]!
+        totalBytes := totalBytes + (if k > 0 then 1 else 0) + itemBytes
       if totalBytes <= maxBytes then
-        return (prepared.map (fun (_, _, capped) => capped), droppedByMessageCap)
+        return (prepared.map (fun (_, _, capped, _) => capped), droppedByMessageCap)
       -- Prioritize blockers > errors > warnings > info/hint, breaking ties by producer index.
-      let prioritized := prepared.qsort fun (i, _, a) (j, _, b) =>
+      let prioritized := prepared.qsort fun (i, _, a, _) (j, _, b, _) =>
         let pa := syncDiagnosticPriority a
         let pb := syncDiagnosticPriority b
         if pa != pb then pa < pb else i < j
-      -- Never let a lower-priority item displace an individually oversized top-priority blocker.
-      if let some (_, origFirst, cappedFirst) := prioritized[0]? then
+      -- Never let a lower-priority item displace an individually oversized top-priority blocker
+      -- when a located preview of that blocker can fit within `maxBytes`. If even the blocker's
+      -- skeleton + truncation marker cannot fit, fall through so smaller fitting candidates can
+      -- still be packed (and budgets < 2 naturally produce `#[]`).
+      if let some (_, origFirst, cappedFirst, firstBytes) := prioritized[0]? then
         if (cappedFirst.saveBlocking || cappedFirst.completionBlocking) &&
-            syncDiagnosticPublicBytes cappedFirst + 2 > maxBytes then
-          match fitOversizedBlocker maxBytes origFirst with
-          | some preview => return (#[preview], originals.size - 1)
-          | none => return (#[], originals.size)
+            firstBytes + 2 > maxBytes then
+          if let some preview := fitOversizedBlocker maxBytes origFirst then
+            return (#[preview], originals.size - 1)
       let mut keptIndexed : Array (Nat × SyncDiagnostic) := #[]
       let mut usedBytes := 2
-      for (idx, _, item) in prioritized do
+      for (idx, _, item, itemBytes) in prioritized do
         let sepBytes := if keptIndexed.isEmpty then 0 else 1
-        let itemBytes := syncDiagnosticPublicBytes item
         if usedBytes + sepBytes + itemBytes <= maxBytes then
           keptIndexed := keptIndexed.push (idx, item)
           usedBytes := usedBytes + sepBytes + itemBytes

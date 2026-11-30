@@ -570,6 +570,19 @@ private def checkSyncFileResultDecode : IO Unit := do
   let decodedBase ← expectOk "SyncDiagnostic missing truncated decodes false" <|
     fromJson? (α := SyncDiagnostic) diagBaseJson
   require "SyncDiagnostic missing truncated defaults to false" (!decodedBase.truncated)
+  let decodedExplicitFalse ← expectOk "SyncDiagnostic explicit truncated=false decodes false" <|
+    fromJson? (α := SyncDiagnostic) (diagBaseJson.setObjVal! "truncated" (toJson false))
+  require "SyncDiagnostic explicit truncated=false decodes false and re-encodes without key"
+    (!decodedExplicitFalse.truncated && ((toJson decodedExplicitFalse).getObjVal? "truncated").isError)
+
+  let diagNoSeverity : SyncDiagnostic := { diagBase with severity? := none }
+  let diagNoSeverityJson := toJson diagNoSeverity
+  requireFieldAbsent "broker SyncDiagnostic without severity omits severity" "severity" diagNoSeverityJson
+  requireJsonString "public SyncDiagnostic without severity emits unknown"
+    "severity" "unknown" (syncDiagnosticPublicJson diagNoSeverity)
+  let decodedNoSeverity ← expectOk "SyncDiagnostic without severity round-trips" <|
+    fromJson? (α := SyncDiagnostic) diagNoSeverityJson
+  require "SyncDiagnostic without severity decodes none" decodedNoSeverity.severity?.isNone
 
   let diagTruncated : SyncDiagnostic := { diagBase with truncated := true }
   let diagTruncatedJson := toJson diagTruncated

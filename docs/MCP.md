@@ -731,7 +731,8 @@ in `diagnostics.items` carries `range`, `severity`, `message`, `save_blocking`,
 result; live `lean.diagnostic` notifications keep them and are bounded separately by stdout log
 queue limits). Silent editor-only Lean messages, such as
 `Goals accomplished!`, are removed from visible counts and items, except that a silent
-save-blocking error still appears in `diagnostics.items` with `save_blocking: true`.
+save-blocking error remains eligible at highest priority in `diagnostics.items` with
+`save_blocking: true` (subject to the 16 KiB payload budget and MCP save-receipt compaction).
 
 Raw Lake helper output covers configuration evaluation, dependency cloning, and save helpers;
 dependency module builds use the existing diagnostic channel. It is separate from Lean diagnostics
