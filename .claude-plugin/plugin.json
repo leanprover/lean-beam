@@ -1,0 +1,15 @@
+{
+  "name": "lean-beam",
+  "version": "0.2.0",
+  "description": "Check Lean proofs and inspect live proof states through Beam.",
+  "author": { "name": "Lean FRO" },
+  "homepage": "https://github.com/leanprover/lean-beam",
+  "repository": "https://github.com/leanprover/lean-beam",
+  "license": "Apache-2.0",
+  "mcpServers": {
+    "lean-beam": {
+      "type": "stdio",
+      "command": "lean-beam-mcp"
+    }
+  }
+}

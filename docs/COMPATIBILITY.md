@@ -88,6 +88,14 @@ A Lean release line is the canonical `major.minor` family recorded in
   `mcp_servers.lean-beam.supports_parallel_tool_calls = true` adapter owned by
   `scripts/install-mcp.sh`. Remove the adapter once the supported Codex client infers safe
   concurrency from MCP tool annotations or otherwise no longer requires the setting.
+- Agent plugin packaging is validated with Codex CLI `0.172.0`, Claude Code `2.1.332`, and
+  Antigravity CLI `1.5.20`. `.codex-plugin/plugin.json` owns the Codex concurrency setting above
+  with no `cwd`, `.claude-plugin/plugin.json` declares `mcpServers` inline (avoiding a repo-root
+  `.mcp.json` project config), and `.antigravity-plugin/plugin.json` pairs with root
+  `mcp_config.json`. Codex and Claude launch the MCP server from the project directory, preserving
+  project-based SDK selection; Antigravity launches plugin MCP servers from the installed plugin
+  directory (which carries the repository's `lean-toolchain` file). Reconsider manifest formats
+  when portable Agent Plugins can launch from the session directory.
 - Documented real client requirements, when they name an owner and removal condition.
 
 ## Change Rule

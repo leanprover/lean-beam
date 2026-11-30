@@ -722,6 +722,82 @@ presence and readability; the client establishes whether it loaded the skill.
 Use this section only when your editor or agent client speaks MCP. The ordinary `lean-beam` CLI
 workflow does not require MCP.
 
+### Agent plugins (Codex, Claude Code, and Antigravity)
+
+The Beam plugin provides the existing Lean skill, including its reference files, and one local MCP
+server named `lean-beam`. It runs `lean-beam-mcp` from the client's `PATH`; it does not install
+Lean, download toolchains, build Beam, or run installation hooks.
+
+First use [bundled Beam](#use-beam-bundled-with-lean) or the
+[checkout installer](#install-beam-from-this-checkout). From the Lean project,
+check `lean-beam-mcp --version` in the environment used to start your client. A standalone install
+must have its wrapper directory on that `PATH`. For bundled Beam, use a toolchain that contains
+Beam; until Elan installs the Beam command proxies, add that toolchain's `bin` directory to `PATH`
+explicitly or keep the [manual MCP registration](#mcp-setup) below.
+
+Add the repository marketplace once in Codex:
+
+```bash
+codex plugin marketplace add leanprover/lean-beam
+codex plugin add lean-beam@lean-beam
+```
+
+Or use `/plugin` to select Beam from the added marketplace. In Claude Code:
+
+```text
+/plugin marketplace add leanprover/lean-beam
+/plugin install lean-beam@lean-beam
+```
+
+In Antigravity (`agy`):
+
+```bash
+agy plugin install https://github.com/leanprover/lean-beam
+```
+
+Inspect installed plugins with `agy plugin list`. For a local install, export a clean tracked tree
+(for example via `git archive`) rather than passing a working checkout that contains `.lake/` or
+`.beam/`, because `agy plugin install` copies the target directory verbatim.
+
+Open a new session from the Lean project and check the client's MCP status, then follow
+[Verify the MCP server](#verify-the-mcp-server). Plugin skills and MCP servers may be namespaced by
+the client (for example, Claude exposes this skill as `/lean-beam:lean-beam`, and Antigravity
+namespaces plugin MCP servers under the plugin name). Installing from this repository does not list
+Beam in any client's default public plugin directory.
+
+Disable or remove an existing manual Beam MCP registration before enabling the plugin, and remove
+any separately installed copy of the Lean skill if you want to avoid duplicate skill listings.
+Uninstalling the plugin leaves the Beam binaries and your Lean projects in place.
+
+In-session MCP connections start the server from the project's directory in the validated Codex CLI
+`0.172.0` and Claude Code `2.1.332` clients. Client-wide connection previews can use another
+directory; check the connected `beam_version` result in the project session. Normal `PATH`
+precedence determines which command runs. When that command is an Elan proxy, Elan selects the SDK
+at startup using `ELAN_TOOLCHAIN`, directory overrides, `lean-toolchain`, or its default. A local
+install earlier on `PATH` takes precedence. Keep each session on its selected SDK and restart from
+the other project to change SDKs; changing the workspace argument on a tool call does not switch
+the running executable.
+
+In Antigravity CLI `1.5.20`, plugin MCP servers launch from the installed plugin directory
+(`~/.gemini/config/plugins/lean-beam`) rather than the project directory. That works directly with
+a standalone Beam installation on `PATH`, which dispatches each workspace call to its installed
+target runtime. Because installing the repository copies its `lean-toolchain` file into the plugin
+directory, an Elan proxy launched there selects the repository's pinned toolchain (or
+`ELAN_TOOLCHAIN` when set) rather than the user's project `lean-toolchain`; set `ELAN_TOOLCHAIN` or
+use the [Antigravity manual MCP registration](#antigravity-agy) when you rely on per-project
+bundled SDK selection.
+
+For Codex and Claude Code, `doctor clients` inspects manual client configuration and skill
+locations and does not inventory installed plugins; use each client's plugin and MCP views. For
+Antigravity, `doctor clients` reports Beam plugin layers under `plugins/` as unverified
+(`agy.pluginLayer`); use `agy plugin list` to inspect plugin state. The Codex manifest adds
+`supports_parallel_tool_calls = true`, matching the manual installer's concurrency setting without
+passing a Codex-specific field to Claude or Antigravity.
+
+See the [Codex plugin guide](https://developers.openai.com/plugins/build/plugins),
+[Claude plugin guide](https://code.claude.com/docs/en/plugin-marketplaces), and
+[Antigravity plugin guide](https://antigravity.google/docs/plugins) for plugin management.
+
 Both installation paths provide the experimental stdio MCP server as `lean-beam-mcp`.
 The checkout installer can register its server automatically for Codex, Claude Code, or Antigravity
 (`agy`).
