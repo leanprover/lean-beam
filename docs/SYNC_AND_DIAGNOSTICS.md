@@ -437,11 +437,11 @@ both protocol eras. Events include path, URI, version, range, severity, message 
 `completion_blocking=true` when a diagnostic is known to block file completion. They are
 request-scoped observations; save-blocking evidence is attached to the final sync/save verdict.
 
-`lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save` (and their CLI counterparts) always
-return selected same-document diagnostics in `diagnostics.items`. By default (`diagnostics: "errors"`
-/ `--diagnostics errors`) both live streaming and `diagnostics.items` include errors (plus any
-blockers). Passing `diagnostics: "all"` (`--diagnostics all` on CLI) widens both streamed and final
-diagnostic output to warnings, information, and hints.
+`lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save` (and their CLI counterparts)
+include a bounded selection of same-document diagnostics in `diagnostics.items`. By default
+(`diagnostics: "errors"` / `--diagnostics errors`) both live streaming and `diagnostics.items`
+select errors (plus any blockers). Passing `diagnostics: "all"` (`--diagnostics all` on CLI) widens
+both streamed and final diagnostic eligibility to warnings, information, and hints.
 
 Beam omits Lean's silent messages, such as `Goals accomplished!`, from diagnostic streams, visible
 diagnostic counts, `lean_todo`, and `runAt` messages. This rule is independent of `diagnostics`:
@@ -617,7 +617,7 @@ including a silent save-blocking error or a blocking command message when Lean d
 diagnostic. It can therefore differ from `diagnostics.counts.error`. Warning counts are reported
 once, under `diagnostics.counts.warning`.
 
-Each located diagnostic appears once in `diagnostics.items` with `range`, `severity`, multiline
+Each retained located diagnostic appears once in `diagnostics.items` with `range`, `severity`, multiline
 `message` preserving Lean's line breaks, `save_blocking`, `completion_blocking`, and optional
 `truncated: true` when `message` was clipped (omitting redundant `path`, `uri`, and `version`
 already present on the enclosing result). Across `sync`, `refresh`, `save`, and `close-save`

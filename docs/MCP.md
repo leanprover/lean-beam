@@ -721,10 +721,10 @@ presenting them as two messages.
 Incremental Lean diagnostics are separate `notifications/message` events with logger
 `lean.diagnostic`. Modern requests receive these logs only when that request includes
 `_meta["io.modelcontextprotocol/logLevel"]`; legacy clients use global `logging/setLevel`.
-`lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save` always return their selected
+`lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save` include a bounded selection of
 same-document diagnostics in `diagnostics.items` (errors and blockers by default, or all
-severities with `diagnostics: "all"`), bounded to 16 KiB compact public JSON with a 2 KiB per-item
-JSON-encoded `message` cap, so clients do not need a separate replay flag. Each item
+severities with `diagnostics: "all"`), capped at 16 KiB compact public JSON with a 2 KiB per-item
+JSON-encoded `message` cap, so clients do not need a separate replay flag. Each retained item
 in `diagnostics.items` carries `range`, `severity`, `message`, `save_blocking`,
 `completion_blocking`, and optional `truncated: true` when `message` was clipped (without repeating
 `path`, `uri`, or `version`, which live on the enclosing
