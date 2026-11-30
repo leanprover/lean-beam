@@ -157,6 +157,29 @@ def main():
         remediation = next(f["remediation"] for f in client["findings"] if f["code"] == "mcp.notConfigured")
         assert str(custom_home / ".gemini/config/mcp_config.json") in remediation, client
         assert "agy mcp add" not in remediation, client
+
+        blocked_workspace = root / "blocked-workspace"
+        blocked_workspace.mkdir()
+        (blocked_workspace / ".git").mkdir()
+        for dotpath in (".codex", ".claude", ".pi", ".opencode", ".vibe", ".agents"):
+            (blocked_workspace / dotpath).write_text("", encoding="utf-8")
+        blocked = subprocess.run(
+            [str(cli), "--root", str(blocked_workspace), "doctor", "clients", "agy", "--json"],
+            cwd=blocked_workspace, env=nonrepo_env, capture_output=True, text=True, encoding="utf-8", check=False,
+        )
+        assert blocked.returncode == 0, (blocked.returncode, blocked.stdout, blocked.stderr)
+        blocked_client = json.loads(blocked.stdout)["clients"][0]
+        assert not blocked_client["discovered"] and blocked_client["mcp"] == "notConfigured", blocked_client
+        assert {f["code"] for f in blocked_client["findings"]}.isdisjoint({"file.unreadable", "agy.pluginLayer"}), blocked_client
+        blocked_explicit = subprocess.run(
+            [str(cli), "--root", str(blocked_workspace), "doctor", "clients", "codex",
+             "--config", str(blocked_workspace / ".codex/config.toml"), "--json"],
+            cwd=blocked_workspace, env=env, capture_output=True, text=True, encoding="utf-8", check=False,
+        )
+        assert blocked_explicit.returncode == 1, (blocked_explicit.returncode, blocked_explicit.stdout, blocked_explicit.stderr)
+        blocked_codes = {f["code"] for f in json.loads(blocked_explicit.stdout)["clients"][0]["findings"]}
+        assert "config.missing" in blocked_codes and "file.unreadable" not in blocked_codes, blocked_explicit.stdout
+
         if os.name == "nt":
             no_home = {key: value for key, value in env.items() if key != "HOME"}
             result = inspect("codex", expected=2, environment=no_home)

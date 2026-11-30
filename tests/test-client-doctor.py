@@ -1619,6 +1619,80 @@ class ClientDoctorTest(unittest.TestCase):
         self.assertNotIn(destination, message)
         self.assertNotIn(default, message)
 
+    def test_regular_file_client_dot_paths_are_treated_as_absent(self):
+        for dotpath in (".codex", ".claude", ".pi", ".opencode", ".vibe", ".agents"):
+            (self.workspace / dotpath).write_text("")
+        report = self.run_doctor()
+        self.assertEqual(report["clients"], [])
+        for client in ("codex", "claude", "pi", "opencode", "vibe", "agy"):
+            with self.subTest(client=client):
+                single = self.run_doctor(client)
+                codes = {f["code"] for f in self.findings(single)}
+                self.assertNotIn("file.unreadable", codes)
+                self.assertNotIn("agy.pluginLayer", codes)
+        self.codex_config()
+        self.write(self.home / ".codex/skills/lean-beam/SKILL.md", "Lean skill\n")
+        report = self.run_doctor()
+        self.assertEqual([c["client"] for c in report["clients"]], ["codex"])
+        self.assertEqual((report["clients"][0]["mcp"], report["clients"][0]["skill"]), ("checked", "checked"))
+        self.assertNotIn("file.unreadable", {f["code"] for f in self.findings(report)})
+
+        explicit = self.workspace / ".codex/config.toml"
+        missing_report = self.run_doctor("codex", "--config", str(explicit), expected=1)
+        self.has_code(missing_report, "config.missing", "error")
+        self.assertNotIn("file.unreadable", {f["code"] for f in self.findings(missing_report)})
+
+        self.codex_config(self.workspace / ".codex/lean-beam-mcp")
+        launch_report = self.run_doctor("codex", expected=1)
+        self.has_code(launch_report, "launch.missing", "error")
+        self.assertNotIn("launch.unreadable", {f["code"] for f in self.findings(launch_report)})
+
+    def test_broken_symlinks_crossing_regular_file_stay_unreadable(self):
+        plain = self.root / "plain"
+        plain.write_text("not a directory\n")
+        codex_config = self.home / ".codex/config.toml"
+        codex_config.parent.mkdir(parents=True)
+        codex_config.symlink_to(plain / "child")
+
+        discovered = self.run_doctor(expected=2)
+        self.assertEqual([c["client"] for c in discovered["clients"]], ["codex"])
+        self.has_code(discovered, "file.unreadable", "unknown")
+
+        explicit = self.run_doctor("codex", "--config", str(codex_config), expected=2)
+        self.has_code(explicit, "file.unreadable", "unknown")
+        self.assertNotIn("config.missing", {f["code"] for f in self.findings(explicit)})
+        codex_config.unlink()
+
+        install = self.root / "install"
+        self.write(install / ".lean-beam-install-root", f"schema=1\nowner=lean-beam\nroot={install}\n")
+        runtime = install / "versions" / ("1" * 64)
+        executable = runtime / "bin/lean-beam-mcp"
+        self.write(executable, self.executable.read_text())
+        executable.chmod(0o755)
+        (runtime / "manifest.json").symlink_to(plain / "child")
+        self.codex_config(executable)
+        runtime_report = self.run_doctor("codex", expected=2)
+        self.has_code(runtime_report, "runtime.unreadable", "unknown")
+        self.assertNotIn("runtime.invalid", {f["code"] for f in self.findings(runtime_report)})
+
+        plugins_dir = self.workspace / ".agents/plugins"
+        plugins_dir.parent.mkdir(parents=True)
+        plugins_dir.symlink_to(plain / "child")
+        agy_report = self.run_doctor("agy", expected=2)
+        self.assertTrue(agy_report["clients"][0]["discovered"])
+        self.has_code(agy_report, "agy.pluginLayer", "unknown")
+
+    def test_agy_non_object_plugin_manifest_falls_back_to_beam_mention(self):
+        manifest = self.workspace / ".agents/plugins/example/mcp_config.json"
+        self.json_file(manifest, ["lean-beam"])
+        discovered = self.run_doctor(expected=2)
+        self.assertEqual([c["client"] for c in discovered["clients"]], ["agy"])
+        self.assertEqual(discovered["clients"][0]["mcp"], "unverified")
+        self.has_code(discovered, "agy.pluginLayer", "unknown")
+
+        self.json_file(manifest, ["other-server"])
+        self.assertEqual(self.run_doctor()["clients"], [])
+
 
 if __name__ == "__main__":
     unittest.main()
