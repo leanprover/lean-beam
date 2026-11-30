@@ -140,7 +140,7 @@ private def Coordinator.registerRequest
     (id : RequestId)
     (cancellationPolicy : ClientCancellationPolicy)
     (requestClass : Admission.RequestClass)
-    (reservedBytes? : Option Nat := none) :
+    (reservedBytes? : Option Nat) :
     IO (Except RequestRegistrationError InFlightRequest) := do
   coordinator.validateReplyId id
   -- Ignore duplicates before reserving capacity; registration is driven by the sole reader, so a

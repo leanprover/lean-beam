@@ -99,7 +99,7 @@ private def registerFixture
   let requestClass : Beam.Mcp.Admission.RequestClass :=
     if protectStarted then .workspaceControl else .ordinary
   let .ok request ← (stdioPrivate% Beam.Mcp.Server.Coordinator.registerRequest)
-      coordinator (.string id) policy requestClass
+      coordinator (.string id) policy requestClass none
     | throw <| IO.userError "coordinator fixture could not register its request"
   pure request
 
