@@ -99,7 +99,7 @@ private def registerFixture
   let requestClass : Beam.Mcp.Admission.RequestClass :=
     if protectStarted then .workspaceControl else .ordinary
   let .ok request ← (stdioPrivate% Beam.Mcp.Server.Coordinator.registerRequest)
-      coordinator (.string id) policy requestClass
+      coordinator (.string id) policy requestClass none
     | throw <| IO.userError "coordinator fixture could not register its request"
   pure request
 
@@ -669,6 +669,237 @@ private def checkReserveReleaseOnFailure : IO Unit :=
     require "each failed start has an internal-error reply"
       ((← repliesWithCode frames (-32603)) == 3)
 
+private def makeWarningItems (count : Nat) : Json :=
+  Json.arr <| (Array.range count).map fun i => Json.mkObj [
+    ("range", Json.mkObj [
+      ("start", Json.mkObj [("line", toJson i), ("character", toJson (0 : Nat))]),
+      ("end", Json.mkObj [("line", toJson i), ("character", toJson (4 : Nat))])
+    ]),
+    ("severity", toJson "warning"),
+    ("message", toJson (s!"unused variable w{i}: " ++ String.ofList (List.replicate 180 'w'))),
+    ("save_blocking", toJson false),
+    ("completion_blocking", toJson false)
+  ]
+
+private def sampleSaveStructured (warningCount : Nat) : Json :=
+  Json.mkObj [
+    ("workspace", Json.mkObj [("root", toJson "/work/demo")]),
+    ("path", toJson "Main.lean"),
+    ("module", toJson "Main"),
+    ("version", toJson (3 : Nat)),
+    ("source_hash", toJson "9a9bdc9950870951"),
+    ("olean", toJson "/work/demo/Main.olean"),
+    ("ilean", toJson "/work/demo/Main.ilean"),
+    ("c", toJson "/work/demo/Main.c"),
+    ("trace", toJson "/work/demo/Main.olean.trace"),
+    ("sync", Json.mkObj [
+      ("path", toJson "Main.lean"),
+      ("version", toJson (3 : Nat)),
+      ("diagnostics", Json.mkObj [
+        ("counts", Json.mkObj [
+          ("error", toJson (0 : Nat)),
+          ("warning", toJson warningCount),
+          ("information", toJson (0 : Nat)),
+          ("hint", toJson (0 : Nat)),
+          ("unknown", toJson (0 : Nat)),
+          ("total", toJson warningCount)
+        ]),
+        ("items", makeWarningItems warningCount)
+      ]),
+      ("readiness", Json.mkObj [
+        ("save_ready", toJson true),
+        ("reason", toJson "ok"),
+        ("blocking_error_count", toJson (0 : Nat)),
+        ("blocking_messages", Json.arr #[])
+      ])
+    ])
+  ]
+
+/-- Under blocked stdout backpressure, committed `lean_save`, `lean_close_save`, and post-commit
+failure receipts compact their `diagnostics.items` to fit inside their pre-reserved reply slot;
+even a long-path clean save exceeding its slot degrades to `-32023` with minimal scalar checkpoint
+evidence (`committed`, `version`, `source_hash`) rather than bare `outputLimit`, while plain
+`lean_sync` is not silently compacted. -/
+private def checkCommittedSaveReceiptUnderBackpressure : IO Unit := do
+  let entered ← IO.Promise.new
+  let release ← IO.Promise.new
+  let limits : Beam.Mcp.StdioOutput.Limits := {
+    pendingBytes := 19000
+    reservedResponseBytes := 512
+    saveReceiptReserveBytes := 4096
+  }
+  withCoordinator (outputLimits := limits) (fun coordinator frames => do
+    try
+      let blocker ← registerFixture coordinator "blocker"
+      let .ok saveReq ← (stdioPrivate% Beam.Mcp.Server.Coordinator.registerRequest)
+          coordinator (.string "save")
+          (stdioPrivate% Beam.Mcp.Server.ClientCancellationPolicy.cooperative)
+          .ordinary (some limits.saveReceiptReserveBytes)
+        | throw <| IO.userError "failed to register save slot"
+      let .ok closeSaveReq ← (stdioPrivate% Beam.Mcp.Server.Coordinator.registerRequest)
+          coordinator (.string "close-save")
+          (stdioPrivate% Beam.Mcp.Server.ClientCancellationPolicy.cooperative)
+          .ordinary (some limits.saveReceiptReserveBytes)
+        | throw <| IO.userError "failed to register close-save slot"
+      let .ok postCommitErrReq ← (stdioPrivate% Beam.Mcp.Server.Coordinator.registerRequest)
+          coordinator (.string "post-commit-err")
+          (stdioPrivate% Beam.Mcp.Server.ClientCancellationPolicy.cooperative)
+          .ordinary (some limits.saveReceiptReserveBytes)
+        | throw <| IO.userError "failed to register post-commit failure slot"
+      let .ok longPathSaveReq ← (stdioPrivate% Beam.Mcp.Server.Coordinator.registerRequest)
+          coordinator (.string "long-path-save")
+          (stdioPrivate% Beam.Mcp.Server.ClientCancellationPolicy.cooperative)
+          .ordinary (some limits.saveReceiptReserveBytes)
+        | throw <| IO.userError "failed to register long-path save slot"
+      let plainSyncReq ← registerFixture coordinator "plain-sync"
+      -- Saturate remaining shared pendingBytes with a blocked reply (~1.5 KiB).
+      (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator blocker
+        (.str (String.ofList (List.replicate 1500 'b')))
+      let some _ ← IO.wait entered.result?
+        | throw <| IO.userError "backpressure fixture never blocked its writer"
+
+      let saveStructured := sampleSaveStructured 20
+      let saveResp := Beam.Mcp.successResponse (.str "save") (Beam.Mcp.callToolResult saveStructured)
+      let closeSaveStructured := Json.mkObj [
+        ("workspace", Json.mkObj [("root", toJson "/work/demo")]),
+        ("closed", toJson true),
+        ("saved", saveStructured)
+      ]
+      let closeSaveResp := Beam.Mcp.successResponse (.str "close-save")
+        (Beam.Mcp.callToolResult closeSaveStructured)
+      let postCommitErrStructured := Json.mkObj [
+        ("code", toJson "contentModified"),
+        ("message", toJson "saved document changed before close"),
+        ("data", Json.mkObj [
+          ("reason", toJson "savedDocumentChanged"),
+          ("closed", toJson false),
+          ("saved", saveStructured)
+        ])
+      ]
+      let postCommitErrResp := Beam.Mcp.successResponse (.str "post-commit-err")
+        (Beam.Mcp.callToolResult postCommitErrStructured (isError := true))
+      let longPrefix := "/" ++ String.ofList (List.replicate 900 'p')
+      let longPathSaveStructured := Json.mkObj [
+        ("workspace", Json.mkObj [("root", toJson longPrefix)]),
+        ("path", toJson "Main.lean"),
+        ("module", toJson "Main"),
+        ("version", toJson (5 : Nat)),
+        ("source_hash", toJson "fedcba9876543210"),
+        ("olean", toJson (longPrefix ++ "/Main.olean")),
+        ("ilean", toJson (longPrefix ++ "/Main.ilean")),
+        ("c", toJson (longPrefix ++ "/Main.c")),
+        ("trace", toJson (longPrefix ++ "/Main.olean.trace")),
+        ("sync", Json.mkObj [
+          ("path", toJson "Main.lean"),
+          ("version", toJson (5 : Nat)),
+          ("diagnostics", Json.mkObj [
+            ("counts", Json.mkObj [
+              ("error", toJson (0 : Nat)), ("warning", toJson (0 : Nat)),
+              ("information", toJson (0 : Nat)), ("hint", toJson (0 : Nat)),
+              ("unknown", toJson (0 : Nat)), ("total", toJson (0 : Nat))
+            ]),
+            ("items", Json.arr #[])
+          ]),
+          ("readiness", Json.mkObj [
+            ("save_ready", toJson true), ("reason", toJson "ok"),
+            ("blocking_error_count", toJson (0 : Nat)), ("blocking_messages", Json.arr #[])
+          ])
+        ])
+      ]
+      let longPathSaveResp := Beam.Mcp.successResponse (.str "long-path-save")
+        (Beam.Mcp.callToolResult longPathSaveStructured)
+      let plainSyncStructured := Json.mkObj [
+        ("workspace", Json.mkObj [("root", toJson "/work/demo")]),
+        ("path", toJson "Main.lean"),
+        ("version", toJson (3 : Nat)),
+        ("diagnostics", Json.mkObj [
+          ("counts", Json.mkObj [
+            ("error", toJson (0 : Nat)), ("warning", toJson (20 : Nat)),
+            ("information", toJson (0 : Nat)), ("hint", toJson (0 : Nat)),
+            ("unknown", toJson (0 : Nat)), ("total", toJson (20 : Nat))
+          ]),
+          ("items", makeWarningItems 20)
+        ]),
+        ("readiness", Json.mkObj [
+          ("save_ready", toJson true), ("reason", toJson "ok"),
+          ("blocking_error_count", toJson (0 : Nat)), ("blocking_messages", Json.arr #[])
+        ])
+      ]
+      let plainSyncResp := Beam.Mcp.successResponse (.str "plain-sync")
+        (Beam.Mcp.callToolResult plainSyncStructured)
+
+      (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator saveReq saveResp
+      (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator closeSaveReq closeSaveResp
+      (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator postCommitErrReq postCommitErrResp
+      (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator longPathSaveReq longPathSaveResp
+      (stdioPrivate% Beam.Mcp.Server.Coordinator.finishRequest) coordinator plainSyncReq plainSyncResp
+
+      release.resolve ()
+      (stdioPrivate% Beam.Mcp.Server.Coordinator.closeTransport) coordinator
+      awaitDelivered coordinator
+
+      let delivered ← (← frames.get).mapM fun line => IO.ofExcept <| Json.parse line
+      let findById (target : String) : IO Json := do
+        let some frame := delivered.find? fun j => (j.getObjValAs? String "id").toOption == some target
+          | throw <| IO.userError s!"missing delivered frame for id={target}"
+        pure frame
+
+      let saveFrame ← findById "save"
+      requireFieldAbsent "save receipt did not degrade to JSON-RPC error" "error" saveFrame
+      let saveRes ← requireObjVal "save frame" "result" saveFrame
+      let saveStruct ← requireObjVal "save result" "structuredContent" saveRes
+      requireJsonString "save receipt preserves source_hash" "source_hash" "9a9bdc9950870951" saveStruct
+      let saveSync ← requireObjVal "save receipt" "sync" saveStruct
+      let saveDiags ← requireObjVal "save sync" "diagnostics" saveSync
+      require "save receipt compacted items to empty"
+        ((← IO.ofExcept <| saveDiags.getObjValAs? (Array Json) "items").isEmpty)
+      requireJsonInt "save receipt recorded exact omitted count" "omitted" 20 saveDiags
+      let saveContent ← IO.ofExcept <| saveRes.getObjValAs? (Array Json) "content"
+      let saveText ← IO.ofExcept <| saveContent[0]!.getObjValAs? String "text"
+      require "save content text matches compacted structuredContent"
+        ((← IO.ofExcept <| Json.parse saveText) == saveStruct)
+
+      let closeFrame ← findById "close-save"
+      requireFieldAbsent "close-save receipt did not degrade to JSON-RPC error" "error" closeFrame
+      let closeStruct ← requireObjVal "close-save result" "structuredContent"
+        (← requireObjVal "close-save frame" "result" closeFrame)
+      requireJsonBool "close-save receipt preserves closed" "closed" true closeStruct
+      let closeSaved ← requireObjVal "close-save receipt" "saved" closeStruct
+      requireJsonString "close-save receipt preserves source_hash" "source_hash" "9a9bdc9950870951" closeSaved
+      let closeDiags ← requireObjVal "close-save sync" "diagnostics"
+        (← requireObjVal "close-save saved" "sync" closeSaved)
+      requireJsonInt "close-save receipt recorded exact omitted count" "omitted" 20 closeDiags
+
+      let errFrame ← findById "post-commit-err"
+      requireFieldAbsent "post-commit failure receipt did not degrade to JSON-RPC error" "error" errFrame
+      let errRes ← requireObjVal "post-commit failure frame" "result" errFrame
+      requireJsonBool "post-commit failure keeps isError=true" "isError" true errRes
+      let errStruct ← requireObjVal "post-commit failure result" "structuredContent" errRes
+      let errData ← requireObjVal "post-commit failure" "data" errStruct
+      let errSaved ← requireObjVal "post-commit failure data" "saved" errData
+      requireJsonString "post-commit failure preserves saved.source_hash" "source_hash" "9a9bdc9950870951" errSaved
+      let errDiags ← requireObjVal "post-commit failure sync" "diagnostics"
+        (← requireObjVal "post-commit failure saved" "sync" errSaved)
+      requireJsonInt "post-commit failure recorded exact omitted count" "omitted" 20 errDiags
+
+      let longPathFrame ← findById "long-path-save"
+      let longPathErr ← requireObjVal "long-path clean save degraded to minimal committed error" "error" longPathFrame
+      requireJsonInt "long-path clean save uses outputLimit code" "code" (-32023) longPathErr
+      let longPathData ← requireObjVal "long-path clean save error" "data" longPathErr
+      requireJsonBool "long-path clean save confirms committed checkpoint" "committed" true longPathData
+      requireJsonInt "long-path clean save preserves version" "version" 5 longPathData
+      requireJsonString "long-path clean save preserves source_hash" "source_hash" "fedcba9876543210" longPathData
+
+      let plainSyncFrame ← findById "plain-sync"
+      let plainSyncErr ← requireObjVal "plain sync under saturation is not compacted into success" "error" plainSyncFrame
+      requireJsonInt "plain sync uses bare outputLimit" "code" (-32023) plainSyncErr
+      let plainSyncData ← requireObjVal "plain sync error" "data" plainSyncErr
+      requireFieldAbsent "plain sync error has no committed flag" "committed" plainSyncData
+    finally release.resolve ()) (beforeWrite := do
+      entered.resolve ()
+      let some _ ← IO.wait release.result?
+        | throw <| IO.userError "backpressure fixture release was dropped")
+
 def run : IO Unit := do
   checkPermanentClosure
   checkSharedCleanupFailure
@@ -687,6 +918,7 @@ def run : IO Unit := do
   checkRecoveryOutputBudget
   checkReserveOutputIsolation
   checkReserveReleaseOnFailure
+  checkCommittedSaveReceiptUnderBackpressure
   checkEvictionCleanupDuringEof
 
 end BeamTest.Broker.McpRuntimeLifetimeTest

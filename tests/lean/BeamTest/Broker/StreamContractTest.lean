@@ -463,7 +463,7 @@ def main : IO Unit := do
     let syncMessages ← requireSuccessStream "sync_file" <| ← runBrokerStream endpoint {
       payload := .syncFile {
         path := "SaveSmoke/B.lean"
-        diagnosticScope? := some .all
+        diagnostics? := some .all
       }
       clientRequestId? := syncRequestId
     }
@@ -471,7 +471,6 @@ def main : IO Unit := do
     let syncResp ← requireFinalStreamResponse "sync_file" syncMessages
     discard <| requireFileProgress "sync_file terminal response" syncResp
     let syncPayload ← expectOk syncResp
-    expectNoReplayDiagnosticsField "sync_file" syncPayload
     let syncResult ← requireSyncFileResult "sync_file" syncPayload
     if syncResult.version != 1 then
       throw <| IO.userError s!"expected sync_file version 1, got {syncResult.version}"
@@ -480,6 +479,9 @@ def main : IO Unit := do
     if syncResult.readiness.blockingErrorCount != 0 then
       throw <| IO.userError
         s!"expected sync_file blocking error count = 0, got {(toJson syncResult).compress}"
+    unless syncResult.diagnostics.items.any (·.severity? == some .warning) do
+      throw <| IO.userError
+        s!"expected sync_file diagnostics=all to return warning items in result, got {syncPayload.compress}"
     let syncProgress := ← requireAnyStreamFileProgress "sync_file" syncMessages
     let some syncLast := syncProgress.back?
       | throw <| IO.userError "expected sync_file fileProgress tail"
@@ -488,34 +490,27 @@ def main : IO Unit := do
     let syncDiagnostics ← requireAnyStreamDiagnostics "sync_file" syncMessages
     expectDiagnosticsForPath "sync_file" "SaveSmoke/B.lean" syncDiagnostics
 
-    let syncReplyMessages ← requireSuccessStream "sync_file include diagnostics" <| ← runBrokerStream endpoint {
+    let syncErrorsMessages ← requireSuccessStream "sync_file errors scope" <| ← runBrokerStream endpoint {
       payload := .syncFile {
         path := "SaveSmoke/B.lean"
-        diagnosticScope? := some .all
-        diagnosticsInResult? := some true
       }
     }
-    let syncReplyResp ← requireFinalStreamResponse "sync_file include diagnostics" syncReplyMessages
-    let syncReplyPayload ← expectOk syncReplyResp
-    let syncReplyResult ← requireSyncFileResult "sync_file include diagnostics" syncReplyPayload
-    let some replyDiagnostics := syncReplyResult.diagnostics.items?
-      | throw <| IO.userError "expected sync_file final diagnostic items"
-    if replyDiagnostics.isEmpty then
+    let syncErrorsResp ← requireFinalStreamResponse "sync_file errors scope" syncErrorsMessages
+    let syncErrorsPayload ← expectOk syncErrorsResp
+    let syncErrorsResult ← requireSyncFileResult "sync_file errors scope" syncErrorsPayload
+    unless syncErrorsResult.diagnostics.items.isEmpty do
       throw <| IO.userError
-        s!"expected sync_file include diagnostics to replay diagnostics, got {syncReplyPayload.compress}"
-    expectDiagnosticsForPath "sync_file include diagnostics" "SaveSmoke/B.lean" replyDiagnostics
-    expectWarningDiagnosticPresent "sync_file include diagnostics" replyDiagnostics
+        s!"expected default sync_file on warning-only file to omit warning items, got {syncErrorsPayload.compress}"
 
     writeSaveWarningFile root "-- broker stream save"
     let saveMessages ← requireSuccessStream "save_olean" <| ← runBrokerStream endpoint {
       payload := .saveOlean {
         path := "SaveSmoke/B.lean"
-        diagnosticScope? := some .all
+        diagnostics? := some .all
       }
     }
     let saveResp ← requireFinalStreamResponse "save_olean" saveMessages
     let savePayload ← expectOk saveResp
-    expectNoReplayDiagnosticsField "save_olean" savePayload
     let saveVersion ← IO.ofExcept <| savePayload.getObjValAs? Nat "version"
     if saveVersion != 2 then
       throw <| IO.userError s!"expected save_olean version 2, got {saveVersion}"
@@ -527,12 +522,11 @@ def main : IO Unit := do
       payload := .close {
         path := "SaveSmoke/B.lean"
         saveArtifacts? := some true
-        diagnosticScope? := some .all
+        diagnostics? := some .all
       }
     }
     let closeResp ← requireFinalStreamResponse "close-save" closeMessages
     let closePayload ← expectOk closeResp
-    expectNoReplayDiagnosticsField "close-save" closePayload
     let closed ← IO.ofExcept <| closePayload.getObjValAs? Bool "closed"
     if !closed then
       throw <| IO.userError s!"expected close-save payload to report closed = true, got {closePayload.compress}"

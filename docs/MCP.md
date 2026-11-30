@@ -720,13 +720,15 @@ presenting them as two messages.
 
 Incremental Lean diagnostics are separate `notifications/message` events with logger
 `lean.diagnostic`. Modern requests receive these logs only when that request includes
-`_meta["io.modelcontextprotocol/logLevel"]`; legacy clients use global `logging/setLevel`. Clients
-that cannot collect interleaved notifications can pass `diagnostics_in_result: true` to
-`lean_sync` or `lean_refresh`. Set `diagnostic_scope: "all"` when live logs or final items should
-include warnings, information, and hints rather than only errors. Asking for final replay can
-intentionally repeat diagnostics already seen live; it is an alternate delivery path for clients
-that cannot consume interleaved events. Silent editor-only Lean messages, such as
-`Goals accomplished!`, are removed at reception and are never made visible by `diagnostic_scope`.
+`_meta["io.modelcontextprotocol/logLevel"]`; legacy clients use global `logging/setLevel`.
+`lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save` always return their selected
+same-document diagnostics in `diagnostics.items` (errors and blockers by default, or all
+severities with `diagnostics: "all"`), so clients do not need a separate replay flag. Each item
+in `diagnostics.items` carries `range`, `severity`, `message`, `save_blocking`, and
+`completion_blocking` (without repeating `path`, `uri`, or `version`, which live on the enclosing
+result; live `lean.diagnostic` notifications keep them). Silent editor-only Lean messages, such as
+`Goals accomplished!`, are removed from visible counts and items, except that a silent
+save-blocking error still appears in `diagnostics.items` with `save_blocking: true`.
 
 Raw Lake helper output covers configuration evaluation, dependency cloning, and save helpers;
 dependency module builds use the existing diagnostic channel. It is separate from Lean diagnostics
@@ -775,9 +777,12 @@ into the public schema, `invalidResult` retains that original response under
 `structuredContent.data.observed_response` in an MCP tool failure. Inspect that receipt before
 repeating an operation that may have committed; a projection failure does not undo it.
 
-Known-empty arrays are emitted as `[]`. Optional fields are omitted when a value is unavailable,
-not applicable, or not requested. For example, `diagnostics.items` is absent unless replay was
-requested, and a failed probe with no successor handle omits `next_handle`. This distinguishes an
+Known-empty arrays are emitted as `[]` (including `diagnostics.items` and
+`readiness.blocking_messages`). Optional fields are omitted when a value is unavailable,
+not applicable, or not requested—for example, `diagnostics.omitted` appears only when a committed
+save receipt dropped items to stay under the response-size safety cap,
+`readiness.blocking_evidence_inferred` appears only when `save_blocking` had to be inferred on
+fallback, and a failed probe with no successor handle omits `next_handle`. This distinguishes an
 empty collection from an absent optional value without creating configurable result schemas.
 Structured operation results are always JSON objects. If an operation's underlying value is an
 array, scalar, or `null`, MCP places that value under `value` in `structuredContent`, and the CLI
@@ -796,8 +801,8 @@ results, including nested `sync` and `saved` values. Opaque backend evidence und
 as `observed_response`, `operation_response`, and `original_data` preserves its supplied JSON
 contents. An explicit JSON `null` is retained; `data` is omitted when no data was supplied.
 
-The `structuredContent` for a clean `lean_sync` has this semantic shape (counts are always present;
-`diagnostics.items` appears only when requested):
+The `structuredContent` for a clean `lean_sync` has this semantic shape (`diagnostics.counts` and
+`diagnostics.items` are always present):
 
 ```json
 {
@@ -805,13 +810,13 @@ The `structuredContent` for a clean `lean_sync` has this semantic shape (counts 
   "path": "Main.lean",
   "version": 3,
   "diagnostics": {
-    "counts": {"error": 0, "warning": 0, "information": 0, "hint": 0, "unknown": 0, "total": 0}
+    "counts": {"error": 0, "warning": 0, "information": 0, "hint": 0, "unknown": 0, "total": 0},
+    "items": []
   },
   "readiness": {
     "save_ready": true,
     "reason": "ok",
     "blocking_error_count": 0,
-    "blocking_diagnostics": [],
     "blocking_messages": []
   },
   "document_progress": {"updates": 12, "done": true, "range_end_line": 80}
@@ -837,13 +842,13 @@ path/version/diagnostics/readiness object. Optional backend artifacts (`olean_se
     "path": "Main.lean",
     "version": 3,
     "diagnostics": {
-      "counts": {"error": 0, "warning": 0, "information": 0, "hint": 0, "unknown": 0, "total": 0}
+      "counts": {"error": 0, "warning": 0, "information": 0, "hint": 0, "unknown": 0, "total": 0},
+      "items": []
     },
     "readiness": {
       "save_ready": true,
       "reason": "ok",
       "blocking_error_count": 0,
-      "blocking_diagnostics": [],
       "blocking_messages": []
     }
   },
@@ -882,16 +887,16 @@ has no diagnostic. It may therefore differ from `diagnostics.counts.error`.
 
 ### Display-Control Matrix
 
-MCP display behavior has four independent controls. `_meta.progressToken` belongs beside
-`arguments` in the `tools/call` envelope. `diagnostic_scope` and `diagnostics_in_result` are ordinary
-tool arguments, but only on the tools listed below. Log delivery is session-wide
+MCP display behavior has three independent controls. `_meta.progressToken` belongs beside
+`arguments` in the `tools/call` envelope. `diagnostics` (`"errors"` or `"all"`) is an ordinary
+tool argument on the synced-document tools listed below. Log delivery is session-wide
 `logging/setLevel` for legacy clients and per-request
 `_meta["io.modelcontextprotocol/logLevel"]` for modern clients.
 
-| Tool or family | With `_meta.progressToken` | Without a token | Diagnostic arguments | Stable final result |
+| Tool or family | With `_meta.progressToken` | Without a token | Diagnostic argument | Stable final result |
 | --- | --- | --- | --- | --- |
-| `lean_sync`, `lean_refresh` | Preparation, throttled Lake setup, and file-progress updates. | One `beam.status` on the first setup observation or after two seconds. | `diagnostic_scope`, `diagnostics_in_result` | Path/version, complete diagnostic counts, readiness, `document_progress`, and optional diagnostic items. |
-| `lean_save`, `lean_close_save` | Preparation, throttled Lake setup, and file-progress updates. | One `beam.status` on the first setup observation or after two seconds. | `diagnostic_scope` | Checkpoint result embedding the same sync/readiness result and `document_progress`; no diagnostic replay argument. |
+| `lean_sync`, `lean_refresh` | Preparation, throttled Lake setup, and file-progress updates. | One `beam.status` on the first setup observation or after two seconds. | `diagnostics` | Path/version, complete diagnostic counts, unified `diagnostics.items`, readiness, and `document_progress`. |
+| `lean_save`, `lean_close_save` | Preparation, throttled Lake setup, and file-progress updates. | One `beam.status` on the first setup observation or after two seconds. | `diagnostics` | Checkpoint result embedding the same sync/readiness result (with bounded `diagnostics.items` safety cap) and `document_progress`. |
 | `lean_run_at`, `lean_run_at_handle` | Preparation, Lake setup when observed, and file progress when Lean publishes it. | One `beam.status` on the first setup observation or after two seconds. | None | Run result messages, traces, proof state, optional handle, and `document_progress` when available; no full-file diagnostic replay. |
 | `lean_run_with`, `lean_run_with_linear` | Preparation and file progress when Lean publishes it. | One `beam.status` after two seconds. | None | Continuation result, optional next handle, and `document_progress` when available. |
 | `lean_update` | Preparation phase only. | One `beam.status` after two seconds. | None | New document version and changed flag; no readiness barrier. |
@@ -906,25 +911,33 @@ tool arguments, but only on the tools listed below. Log delivery is session-wide
 The no-token `beam.status` cells assume that the active log policy admits `notice`; otherwise those
 calls remain quiet.
 
-For `lean_sync` and `lean_refresh`, the diagnostic argument combinations are:
+For `lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save`, the `diagnostics` argument
+controls both live `lean.diagnostic` candidates and final `diagnostics.items`:
 
-| `diagnostic_scope` | `diagnostics_in_result` | Live `lean.diagnostic` candidates | Final `diagnostics.items` |
-| --- | --- | --- | --- |
-| omitted or `"errors"` | omitted or `false` | Errors only | Omitted |
-| omitted or `"errors"` | `true` | Errors only | Current errors |
-| `"all"` | omitted or `false` | Errors, warnings, information, and hints | Omitted |
-| `"all"` | `true` | Errors, warnings, information, and hints | Current errors, warnings, information, and hints |
+| `diagnostics` | Live `lean.diagnostic` candidates | Final `diagnostics.items` |
+| --- | --- | --- |
+| omitted or `"errors"` | Errors, completion blockers, and transient Lake setup progress (projected as status/progress) | All blockers (`save_blocking` / `completion_blocking`, including silent blockers) and errors |
+| `"all"` | Errors, warnings, information, hints, and transient Lake setup progress | All blockers (including silent blockers), errors, warnings, information, and hints |
 
-`lean_save` and `lean_close_save` support the same `diagnostic_scope` live filter but do not expose
-`diagnostics_in_result`. Diagnostic counts and readiness remain complete regardless of
-these display choices.
+Silent save-blocking errors appear only in the terminal `diagnostics.items` (not in live
+`lean.diagnostic` notifications). Diagnostic counts and readiness remain complete regardless of this
+display choice. `lean_save` and `lean_close_save` sync payloads (both committed receipts and refused
+save `error.data.sync`) also cap `diagnostics.items` at 1 MiB (retaining blockers first, then
+errors, then remaining severities in source order; if a single blocker exceeds the budget, a
+truncated located preview is kept rather than dropping it) and report `diagnostics.omitted` when
+items were omitted. Under MCP stdout backpressure, `lean_save` and `lean_close_save` pre-reserve a 16 KiB reply slot
+and first degrade by omitting `diagnostics.items` (recording `diagnostics.omitted`); if even a
+compacted or clean long-path receipt exceeds the pre-reserved slot under saturation, Beam emits
+`-32023` (`outputLimit`) carrying bounded scalar checkpoint confirmation (`committed: true`,
+`version`, `source_hash`, and `closed` when applicable) instead of bare `outputLimit`. Plain
+`lean_sync` and `lean_refresh` are not silently compacted on stdout saturation.
 
 The active log level applies after the diagnostic filter and never suppresses
 `notifications/progress` or fields in the final result. The legacy server starts at `debug`, so all
 otherwise-selected log events are enabled until the client changes the level. Modern requests that
 omit their per-request log level receive no log notifications:
 
-| Active minimum log level | `beam.status` notice | With `diagnostic_scope: "all"`, visible Lean diagnostic levels |
+| Active minimum log level | `beam.status` notice | With `diagnostics: "all"`, visible Lean diagnostic levels |
 | --- | --- | --- |
 | Modern level omitted | Hidden | None |
 | `debug` | Shown | Error, warning, information, hint |
@@ -939,16 +952,16 @@ Useful presets are therefore:
 - normal legacy call: omit the per-call controls; fast calls are quiet and slow Lean operations get
   one liveness notice under the default log level
 - normal modern call with no logs: omit the per-request log level; both diagnostics and automatic
-  status logs remain quiet
+  status logs remain quiet, while `diagnostics.items` still returns errors and blockers
 - modern no-token liveness: request log level `notice`
 - detailed progress: add `_meta.progressToken`; progress delivery is independent of diagnostic logs
 - quiet modern detailed progress: add `_meta.progressToken` and omit the per-request log level
 - rich live sync diagnostics: set the request log level to `debug` and add
-  `diagnostic_scope: "all"`; add `_meta.progressToken` separately when detailed progress is also useful
-- rich diagnostics for a client that cannot retain notifications: also add
-  `diagnostics_in_result: true` on `lean_sync` or `lean_refresh`
-- warnings/errors but no automatic status: select log level `warning` and use
-  `diagnostic_scope: "all"` where supported
+  `diagnostics: "all"`; add `_meta.progressToken` separately when detailed progress is also useful
+- warnings/info in the final result (without needing notification collection): pass
+  `diagnostics: "all"` on `lean_sync`, `lean_refresh`, `lean_save`, or `lean_close_save`
+- warnings/errors live without automatic status: select log level `warning` and use
+  `diagnostics: "all"` where supported
 
 A no-token liveness event has this shape:
 

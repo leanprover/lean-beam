@@ -47,9 +47,10 @@ private def jsonFieldPriority : String -> Nat
   | "diagnostics" => 20
   | "counts" => 21
   | "items" => 22
+  | "omitted" => 23
   | "readiness" => 30
   | "blocking_error_count" | "blockingErrorCount" => 32
-  | "blocking_diagnostics" | "blockingDiagnostics" => 33
+  | "blocking_evidence_inferred" | "blockingEvidenceInferred" => 33
   | "blocking_messages" | "blockingMessages" => 34
   | "document_progress" | "fileProgress" => 40
   | "warning" => 51

@@ -100,8 +100,9 @@ Not valid: standalone `.lean` files outside the Lake package module graph (valid
 
 ## Diagnostics, Progress, And Request IDs
 
-- `sync`, `refresh`, `save`, and `close-save` stream fresh request-scoped diagnostics on CLI stderr
-  (errors by default; add `+all-diagnostics` for warnings/info/hints). Do not parse stderr.
+- `sync`, `refresh`, `save`, and `close-save` return selected diagnostics in `diagnostics.items`
+  (errors and blockers by default; pass `--diagnostics all` for warnings/info/hints) and stream
+  fresh request-scoped diagnostics on CLI stderr. Do not parse stderr.
 - Check `result.readiness.save_ready` (`result.sync.readiness.save_ready` for `save`,
   `result.saved.sync.readiness.save_ready` for `close-save`). Failed `save` / `close-save` due to
   document errors returns `invalidParams` with `error.data.sync`.
@@ -118,8 +119,8 @@ Not valid: standalone `.lean` files outside the Lake package module graph (valid
 Treat `document_progress` as observability, not proof of a full barrier:
 
 - After `sync`, expect `result.document_progress.done = true`. Successful transport does not mean
-  error-free: inspect `result.readiness.save_ready`, `blocking_error_count`, and blocking diagnostics
-  (use `result.diagnostics.counts.error` only if you specifically need error-severity counts).
+  error-free: inspect `result.readiness.save_ready`, `blocking_error_count`, `blocking_messages`,
+  and `result.diagnostics.items` (`save_blocking: true` marks save-blocking errors).
 - After `run-at`, `document_progress.done = false` is normal (it waits only for its target snapshot).
 - On `syncBarrierIncomplete`, entries in `completion_blocking_diagnostics` mark `completion_blocking=true`;
   follow [sync barrier recovery](troubleshooting.md#sync-barrier-recovery).

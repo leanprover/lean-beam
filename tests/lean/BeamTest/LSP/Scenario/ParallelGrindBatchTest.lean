@@ -150,7 +150,7 @@ def main : IO Unit := do
       throw <| IO.userError s!"expected saveReadiness = true after the grind batch, got {(toJson readiness).compress}"
     if readiness.saveReadyReason != "ok" then
       throw <| IO.userError s!"expected saveReadiness reason = ok, got {(toJson readiness).compress}"
-    unless readiness.blockingDiagnostics.isEmpty && readiness.blockingCommandMessages.isEmpty do
+    unless !readiness.diagnostics.any (·.saveBlocking) && readiness.blockingCommandMessages.isEmpty do
       throw <| IO.userError s!"expected no save-blocking evidence, got {(toJson readiness).compress}"
 
     closeDoc doc

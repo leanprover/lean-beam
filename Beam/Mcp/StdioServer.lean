@@ -125,20 +125,22 @@ private def outputBudget : Admission.Pool → Beam.Mcp.StdioOutput.Budget
 /-- Reserve terminal output for the first candidate pool whose output budget has room. Each reserve
 pool has its own output budget, so neither pending ordinary output nor the other reserve's
 undelivered replies can deny a recovery admission. -/
-private def Coordinator.reserveOutput (coordinator : Coordinator) :
+private def Coordinator.reserveOutput (coordinator : Coordinator)
+    (reservedBytes? : Option Nat := none) :
     List Admission.Pool → IO (Option (Admission.Pool × Beam.Mcp.StdioOutput.Slot))
   | [] => pure none
   | pool :: pools => do
       let budget := outputBudget pool
-      match ← coordinator.output.tryReserve budget with
+      match ← coordinator.output.tryReserve budget reservedBytes? with
       | some output => pure (some (pool, output))
-      | none => coordinator.reserveOutput pools
+      | none => coordinator.reserveOutput reservedBytes? pools
 
 private def Coordinator.registerRequest
     (coordinator : Coordinator)
     (id : RequestId)
     (cancellationPolicy : ClientCancellationPolicy)
-    (requestClass : Admission.RequestClass) :
+    (requestClass : Admission.RequestClass)
+    (reservedBytes? : Option Nat) :
     IO (Except RequestRegistrationError InFlightRequest) := do
   coordinator.validateReplyId id
   -- Ignore duplicates before reserving capacity; registration is driven by the sole reader, so a
@@ -152,7 +154,7 @@ private def Coordinator.registerRequest
   let candidates ← match candidates with
     | .error reason => return .error reason
     | .ok candidates => pure candidates
-  let some (pool, output) ← coordinator.reserveOutput candidates | return .error .busy
+  let some (pool, output) ← coordinator.reserveOutput reservedBytes? candidates | return .error .busy
   let request : InFlightRequest := {
     id
     brokerId := ""
@@ -311,11 +313,99 @@ private def withDiagnosticOmissions (response : Json) (omitted : Nat) : Json := 
       error.setObjVal! "data" (data.setObjVal! "lean-beam/output" output)
   return response
 
+private def jsonObjField? (obj : Json) (field : String) : Option Json :=
+  match obj.getObjVal? field with
+  | .ok value@(.obj _) => some value
+  | _ => none
+
+/-- Strip non-empty `diagnostics.items` from a `lean_save` / `lean_close_save` payload (committed,
+refused, or post-commit failure) and record the exact count in `diagnostics.omitted` so the full
+typed receipt can fit inside its pre-reserved output slot under stdout backpressure. Plain
+`lean_sync` / `lean_refresh` responses are intentionally left untouched. -/
+private def compactSyncDiagnosticsField? (obj : Json) : Option Json := do
+  let diagnostics ← jsonObjField? obj "diagnostics"
+  let items ← (diagnostics.getObjValAs? (Array Json) "items").toOption
+  if items.isEmpty then none
+  let existingOmitted := (diagnostics.getObjValAs? Nat "omitted").toOption.getD 0
+  let compactedDiagnostics :=
+    diagnostics
+      |>.setObjVal! "items" (Json.arr #[])
+      |>.setObjVal! "omitted" (toJson (existingOmitted + items.size))
+  pure <| obj.setObjVal! "diagnostics" compactedDiagnostics
+
+private def compactNestedObjectField? (field : String) (f : Json → Option Json) (obj : Json) :
+    Option Json := do
+  let child ← jsonObjField? obj field
+  let updated ← f child
+  pure <| obj.setObjVal! field updated
+
+private def compactStructuredSaveReceipt? (structured : Json) : Option Json :=
+  compactNestedObjectField? "sync" compactSyncDiagnosticsField? structured
+    <|> compactNestedObjectField? "saved"
+          (compactNestedObjectField? "sync" compactSyncDiagnosticsField?) structured
+    <|> compactNestedObjectField? "data"
+          (fun data =>
+            compactNestedObjectField? "saved"
+              (compactNestedObjectField? "sync" compactSyncDiagnosticsField?) data
+              <|> compactNestedObjectField? "sync" compactSyncDiagnosticsField? data)
+          structured
+
+private def compactSaveReceiptResponse? (response : Json) : Option Json := do
+  let result ← jsonObjField? response "result"
+  let structured ← jsonObjField? result "structuredContent"
+  let compactedStructured ← compactStructuredSaveReceipt? structured
+  let textContent := Json.arr #[Json.mkObj [
+    ("type", toJson "text"),
+    ("text", toJson (Beam.orderedJsonCompact compactedStructured))
+  ]]
+  let compactedResult :=
+    result
+      |>.setObjVal! "structuredContent" compactedStructured
+      |>.setObjVal! "content" textContent
+  pure <| response.setObjVal! "result" compactedResult
+
+/-- Extract bounded scalar evidence (`version`, `source_hash`, optional `closed`) from a committed
+save/close-save receipt so even a very long-path receipt that exceeds its 16 KiB pre-reserved slot
+under stdout saturation still delivers minimal checkpoint confirmation instead of bare `outputLimit`. -/
+private def committedSaveEvidence? (structured : Json) : Option (Nat × String × Option Bool) :=
+  let extract (saved : Json) (closed? : Option Bool) : Option (Nat × String × Option Bool) := do
+    let version ← (saved.getObjValAs? Nat "version").toOption
+    let sourceHash ← (saved.getObjValAs? String "source_hash").toOption
+    pure (version, sourceHash, closed?)
+  let topClosed? := (structured.getObjValAs? Bool "closed").toOption
+  extract structured none
+    <|> (jsonObjField? structured "saved" >>= fun saved => extract saved topClosed?)
+    <|> (jsonObjField? structured "data" >>= fun data =>
+          let dataClosed? := (data.getObjValAs? Bool "closed").toOption
+          jsonObjField? data "saved" >>= fun saved => extract saved dataClosed?)
+
+private def minimalCommittedSaveOutputLimit? (id : Json) (response : Json) : Option Json := do
+  let result ← jsonObjField? response "result"
+  let structured ← jsonObjField? result "structuredContent"
+  let (version, sourceHash, closed?) ← committedSaveEvidence? structured
+  let fields : List (String × Json) :=
+    [
+      ("operation_may_have_completed", toJson true),
+      ("committed", toJson true),
+      ("version", toJson version),
+      ("source_hash", toJson sourceHash)
+    ] ++
+    match closed? with
+    | some closed => [("closed", toJson closed)]
+    | none => []
+  pure <| errorResponse id { RpcError.outputLimit with data? := some (Json.mkObj fields) }
+
 private def respondWithinLimit (slot : Beam.Mcp.StdioOutput.Slot) (id : Json)
     (response : Json) : IO Unit := do
   match ← slot.respond (withDiagnosticOmissions response) (outgoingJsonLabel response) with
   | .ok () => pure ()
   | .error _ =>
+      if let some compact := compactSaveReceiptResponse? response then
+        if let .ok () ← slot.respond (withDiagnosticOmissions compact) (outgoingJsonLabel compact) then
+          return
+      if let some minimal := minimalCommittedSaveOutputLimit? id response then
+        if let .ok () ← slot.respond (withDiagnosticOmissions minimal) (outgoingJsonLabel minimal) then
+          return
       -- This exact fixed envelope was checked before admission. Do not append counters or
       -- optional fields here: an ID near the boundary must still get its reserved error.
       let error := errorResponse id RpcError.outputLimit
@@ -633,8 +723,9 @@ private def Coordinator.reserveRequestId
     (coordinator : Coordinator)
     (id : RequestId)
     (cancellationPolicy : ClientCancellationPolicy)
-    (requestClass : Admission.RequestClass) : IO (Option InFlightRequest) := do
-  match ← coordinator.registerRequest id cancellationPolicy requestClass with
+    (requestClass : Admission.RequestClass)
+    (reservedBytes? : Option Nat := none) : IO (Option InFlightRequest) := do
+  match ← coordinator.registerRequest id cancellationPolicy requestClass reservedBytes? with
   | .ok request => pure <| some request
   | .error .duplicate =>
       Internal.traceMcp s!"ignoring duplicate active request id={id.label}"
@@ -692,7 +783,12 @@ private def Coordinator.handleIncoming
         | some _ =>
             if requestClass == .workspaceControl then .protectStarted else .cooperative
         | none => .protectStarted
-      let some request ← coordinator.reserveRequestId req.id cancellationPolicy requestClass
+      let reservedBytes? :=
+        match tool? with
+        | some (.leanOperation .save) | some (.leanOperation .closeSave) =>
+            some coordinator.output.saveReceiptReserveBytes
+        | _ => none
+      let some request ← coordinator.reserveRequestId req.id cancellationPolicy requestClass reservedBytes?
         | return
       let evidence ←
         match req.protocolEvidence with

@@ -497,9 +497,8 @@ private def checkBrokerRequestAdapters : IO Unit := do
   require "close op" (closeReq.op == .close)
 
   let syncInput : Beam.Mcp.SyncInput := {
-    path := "Demo.lean",
-    diagnosticScope? := some .all,
-    diagnosticsInResult? := some true
+    path := "Demo.lean"
+    diagnostics? := some .all
   }
   let syncReq ← expectOk "sync tool request" <|
     Beam.Mcp.leanOperationToBrokerRequest .sync workspaceId (inWorkspace <| toJson syncInput)
@@ -507,19 +506,17 @@ private def checkBrokerRequestAdapters : IO Unit := do
     | .syncFile request => some request
     | _ => none
   require "sync op" (syncReq.op == .syncFile)
-  require "sync diagnostic scope" (sync.diagnosticScope? == some .all)
-  require "sync diagnostics in result" (sync.diagnosticsInResult? == some true)
+  require "sync diagnostics" (sync.diagnostics? == some .all)
   let refreshReq ← expectOk "refresh tool request" <|
     Beam.Mcp.leanOperationToBrokerRequest .refresh workspaceId (inWorkspace <| toJson syncInput)
   let refresh ← expectRequestPayload "refresh tool request" refreshReq fun
     | .refreshFile request => some request
     | _ => none
   require "refresh op" (refreshReq.op == .refreshFile)
-  require "refresh diagnostic scope" (refresh.diagnosticScope? == some .all)
-  require "refresh diagnostics in result" (refresh.diagnosticsInResult? == some true)
+  require "refresh diagnostics" (refresh.diagnostics? == some .all)
   let saveInput : Beam.Mcp.SaveInput := {
-    path := "Demo.lean",
-    diagnosticScope? := some .all
+    path := "Demo.lean"
+    diagnostics? := some .all
   }
   let saveReq ← expectOk "save tool request" <|
     Beam.Mcp.leanOperationToBrokerRequest .save workspaceId (inWorkspace <| toJson saveInput)
@@ -527,7 +524,7 @@ private def checkBrokerRequestAdapters : IO Unit := do
     | .saveOlean request => some request
     | _ => none
   require "save op" (saveReq.op == .saveOlean)
-  require "save diagnostic scope" (save.diagnosticScope? == some .all)
+  require "save diagnostics" (save.diagnostics? == some .all)
   let closeSaveReq ← expectOk "close-save tool request" <|
     Beam.Mcp.leanOperationToBrokerRequest .closeSave workspaceId
       (inWorkspace <| toJson saveInput)
@@ -536,25 +533,31 @@ private def checkBrokerRequestAdapters : IO Unit := do
     | _ => none
   require "close-save op" (closeSaveReq.op == .close)
   require "close-save requests artifact save" (closeSave.saveArtifacts? == some true)
-  require "close-save diagnostic scope" (closeSave.diagnosticScope? == some .all)
+  require "close-save diagnostics" (closeSave.diagnostics? == some .all)
   let syncJson := toJson syncInput
-  requireJsonString "sync input json" "diagnostic_scope" "all" syncJson
-  requireJsonBool "sync input json" "diagnostics_in_result" true syncJson
+  requireJsonString "sync input json" "diagnostics" "all" syncJson
+  requireFieldAbsent "sync input json" "diagnostic_scope" syncJson
+  requireFieldAbsent "sync input json" "diagnostics_in_result" syncJson
   requireFieldAbsent "sync input json" "diagnosticScope" syncJson
   requireFieldAbsent "sync input json" "diagnosticsInResult" syncJson
   requireFieldAbsent "sync input json" "root" syncJson
   let decodedSync ← expectOk "decode sync input" <| fromJson? (α := Beam.Mcp.SyncInput) syncJson
-  require "decoded sync diagnostic scope" (decodedSync.diagnosticScope? == some .all)
-  require "decoded sync diagnostics in result" (decodedSync.diagnosticsInResult? == some true)
+  require "decoded sync diagnostics" (decodedSync.diagnostics? == some .all)
   let saveJson := toJson saveInput
+  requireJsonString "save input json" "diagnostics" "all" saveJson
   requireFieldAbsent "save input json" "diagnostics_in_result" saveJson
   let decodedSave ← expectOk "decode save input" <| fromJson? (α := Beam.Mcp.SaveInput) saveJson
-  require "decoded save diagnostic scope" (decodedSave.diagnosticScope? == some .all)
-  match Beam.Mcp.leanOperationToBrokerRequest .save workspaceId (inWorkspace syncJson) with
-  | .ok _ => throw <| IO.userError "save tool accepted sync-only diagnostics_in_result"
-  | .error err =>
-      require "save tool rejection identifies diagnostics_in_result"
-        (err.contains "diagnostics_in_result")
+  require "decoded save diagnostics" (decodedSave.diagnostics? == some .all)
+  for op in #[Beam.Lean.Operation.sync, .refresh, .save, .closeSave] do
+    for retired in #["diagnostic_scope", "diagnostics_in_result"] do
+      let retiredJson := inWorkspace <| Json.mkObj [
+        ("path", toJson "Demo.lean"),
+        (retired, toJson "all")
+      ]
+      match Beam.Mcp.leanOperationToBrokerRequest op workspaceId retiredJson with
+      | .ok _ => throw <| IO.userError s!"{op.key} accepted retired field {retired}"
+      | .error err =>
+          require s!"{op.key} rejection identifies {retired}" (err.contains retired)
 
 private def checkPublicInputDiagnostics : IO Unit := do
   let position := Json.mkObj [
@@ -647,26 +650,24 @@ private def sampleSyncResult : Beam.Broker.SyncFileResult := {
   version := 7
   diagnostics := {
     counts := { error := 1, warning := 1 }
-    items? := some #[{
-      path := "Demo.lean"
-      uri := "file:///repo/Demo.lean"
-      version? := some 7
-      severity? := some .warning
+    items := #[{
       range := { start := { line := 1, character := 2 }, «end» := { line := 1, character := 5 } }
+      severity? := some .warning
       message := "unused variable"
-    }]
-  }
-  readiness := {
-    saveReady := false
-    reason := "documentErrors"
-    blockingErrorCount := 1
-    blockingDiagnostics := #[{
+      saveBlocking := false
+      completionBlocking := false
+    }, {
       range := { start := { line := 2, character := 0 }, «end» := { line := 2, character := 4 } }
       severity? := some .error
       message := "unsolved goals\nx y : Nat\n⊢ x = y"
       saveBlocking := true
       completionBlocking := false
     }]
+  }
+  readiness := {
+    saveReady := false
+    reason := "documentErrors"
+    blockingErrorCount := 1
     blockingMessages := #[{
       message := "declaration has errors"
       saveBlocking := true
@@ -728,21 +729,30 @@ private def checkCrossSurfaceResultParity : IO Unit := do
   let readiness ← requireObjVal "shared sync result" "readiness" cliSync
   requireFieldAbsent "shared readiness" "saveReady" readiness
   requireFieldAbsent "shared readiness" "blockingErrorCount" readiness
+  requireFieldAbsent "shared readiness" "blocking_diagnostics" readiness
+  requireFieldAbsent "shared readiness" "blocking_evidence_inferred" readiness
   requireJsonInt "shared readiness" "blocking_error_count" 1 readiness
-  let blockingDiagnostics ← IO.ofExcept <| readiness.getObjValAs? (Array Json) "blocking_diagnostics"
-  let some blockingDiag := blockingDiagnostics[0]?
-    | throw <| IO.userError "shared sync result lost its blocking diagnostic"
-  requireJsonString "shared blocking diagnostic preserves newlines" "message"
-    "unsolved goals\nx y : Nat\n⊢ x = y" blockingDiag
   let diagnostics ← requireObjVal "shared sync result" "diagnostics" cliSync
+  requireFieldAbsent "shared diagnostics without omission" "omitted" diagnostics
   let items ← IO.ofExcept <| diagnostics.getObjValAs? (Array Json) "items"
+  require "shared sync result carries both unified diagnostics" (items.size == 2)
   let some item := items[0]?
-    | throw <| IO.userError "shared sync result lost its diagnostic"
+    | throw <| IO.userError "shared sync result lost its warning diagnostic"
   requireJsonString "shared diagnostic severity" "severity" "warning" item
+  requireJsonBool "shared warning save_blocking" "save_blocking" false item
+  requireJsonBool "shared warning completion_blocking" "completion_blocking" false item
+  requireFieldAbsent "shared compact diagnostic omits path" "path" item
+  requireFieldAbsent "shared compact diagnostic omits uri" "uri" item
+  requireFieldAbsent "shared compact diagnostic omits version" "version" item
   let range ← requireObjVal "shared diagnostic" "range" item
   let start ← requireObjVal "shared diagnostic range" "start" range
   requireJsonInt "shared diagnostic range start" "line" 1 start
   requireJsonInt "shared diagnostic range start" "character" 2 start
+  let some blockingDiag := items[1]?
+    | throw <| IO.userError "shared sync result lost its blocking diagnostic"
+  requireJsonBool "shared blocking diagnostic save_blocking" "save_blocking" true blockingDiag
+  requireJsonString "shared blocking diagnostic preserves newlines" "message"
+    "unsolved goals\nx y : Nat\n⊢ x = y" blockingDiag
 
   let sampleSave : Beam.Broker.SaveOleanResult := {
     module := "Demo"
@@ -922,12 +932,34 @@ private def checkCrossSurfaceResultParity : IO Unit := do
   let cliEmpty ← requireObjVal "CLI empty sync envelope" "result" cliEmptyEnvelope
   require "empty sync result parity" (cliEmpty == mcpEmpty)
   let emptyReadiness ← requireObjVal "empty sync result" "readiness" cliEmpty
-  let blockingDiagnostics ← IO.ofExcept <| emptyReadiness.getObjValAs? (Array Json) "blocking_diagnostics"
+  requireFieldAbsent "empty sync readiness omits blocking_diagnostics" "blocking_diagnostics" emptyReadiness
+  requireFieldAbsent "empty sync readiness omits blocking_evidence_inferred" "blocking_evidence_inferred" emptyReadiness
   let blockingMessages ← IO.ofExcept <| emptyReadiness.getObjValAs? (Array Json) "blocking_messages"
-  require "known-empty readiness arrays remain present" (blockingDiagnostics.isEmpty && blockingMessages.isEmpty)
+  require "known-empty readiness array remains present" blockingMessages.isEmpty
 
   let diagnostics ← requireObjVal "empty sync result" "diagnostics" cliEmpty
-  requireFieldAbsent "empty sync without replay" "items" diagnostics
+  let emptyItems ← IO.ofExcept <| diagnostics.getObjValAs? (Array Json) "items"
+  require "empty sync always includes diagnostics.items" emptyItems.isEmpty
+  requireFieldAbsent "empty sync omits zero omitted count" "omitted" diagnostics
+
+  let inferredOmittedSync := Beam.Broker.Response.success <| toJson ({
+    path := "Capped.lean",
+    version := 2
+    diagnostics := { counts := { error := 1, warning := 2 }, items := #[], omitted := 2 }
+    readiness := {
+      saveReady := false
+      reason := "documentErrors"
+      blockingErrorCount := 1
+      blockingEvidenceInferred := true
+    }
+  } : Beam.Broker.SyncFileResult)
+  let mcpCapped ← expectToolOk "MCP capped sync" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .sync) inferredOmittedSync
+  let cappedReadiness ← requireObjVal "capped sync result" "readiness" mcpCapped
+  requireJsonBool "capped sync exposes blocking_evidence_inferred when true"
+    "blocking_evidence_inferred" true cappedReadiness
+  let cappedDiagnostics ← requireObjVal "capped sync result" "diagnostics" mcpCapped
+  requireJsonInt "capped sync exposes omitted when positive" "omitted" 2 cappedDiagnostics
 
   let arrayResponse := (Beam.Broker.Response.success <| Json.arr #[toJson (7 : Nat)])
     |>.withFileProgress progress

@@ -1048,8 +1048,8 @@ private def checkLeanOperationRequests : IO Unit := do
     (Beam.Cli.leanCloseRequest path)
     pathInput.toCloseBrokerRequest
 
-  let syncInput : Beam.Lean.SyncInput := { path, diagnosticScope? := some .all }
-  let saveInput : Beam.Lean.SaveInput := { path, diagnosticScope? := some .all }
+  let syncInput : Beam.Lean.SyncInput := { path, diagnostics? := some .all }
+  let saveInput : Beam.Lean.SaveInput := { path, diagnostics? := some .all }
   requireRequestJson "sync request should share the Lean operation adapter"
     (Beam.Cli.leanSyncRequest path .all)
     syncInput.toSyncBrokerRequest
@@ -1068,7 +1068,7 @@ private def checkLeanOperationRequests : IO Unit := do
   let .close closeSave := closeSave.payload
     | throw <| IO.userError "close-save should carry a close payload"
   require "close-save should request artifact save" (closeSave.saveArtifacts? == some true)
-  require "close-save should preserve diagnostic scope" (closeSave.diagnosticScope? == some .all)
+  require "close-save should preserve diagnostics" (closeSave.diagnostics? == some .all)
 
 private def checkDiagnosticScopeArgs : IO Unit := do
   let parsers : Array (String × (List String → Beam.Cli.CliM Beam.Broker.DiagnosticScope)) := #[
@@ -1078,12 +1078,18 @@ private def checkDiagnosticScopeArgs : IO Unit := do
     ("close-save", Beam.Cli.parseLeanCloseSaveArgs)
   ]
   for (label, parse) in parsers do
-    require s!"{label} diagnostic scope should default to errors"
+    require s!"{label} diagnostics should default to errors"
       ((← cliValue <| parse []) == .errors)
-    require s!"{label} diagnostic scope should accept +all-diagnostics"
-      ((← cliValue <| parse ["+all-diagnostics"]) == .all)
-    expectUsageContains s!"{label} diagnostic scope should reject obsolete +full"
-      "+all-diagnostics" (parse ["+full"])
+    require s!"{label} diagnostics should accept --diagnostics errors"
+      ((← cliValue <| parse ["--diagnostics", "errors"]) == .errors)
+    require s!"{label} diagnostics should accept --diagnostics all"
+      ((← cliValue <| parse ["--diagnostics", "all"]) == .all)
+    expectUsageContains s!"{label} diagnostics should reject retired +all-diagnostics"
+      "--diagnostics errors|all" (parse ["+all-diagnostics"])
+    expectUsageContains s!"{label} diagnostics should reject obsolete +full"
+      "--diagnostics errors|all" (parse ["+full"])
+    expectUsageContains s!"{label} diagnostics should reject --diagnostics=all"
+      "--diagnostics errors|all" (parse ["--diagnostics=all"])
 
 private def checkDaemonFailureContext : IO Unit := do
   let root := System.FilePath.mk s!"/tmp/beam-daemon-failure-context-{← IO.monoNanosNow}"

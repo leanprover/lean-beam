@@ -20,6 +20,9 @@ structure Limits where
   controlBytes : Nat := 512 * 1024
   observationBytes : Nat := 512 * 1024
   reservedResponseBytes : Nat := 4 * 1024
+  /-- Larger per-slot terminal reservation for `lean_save` / `lean_close_save` so compact committed
+  receipts (with `diagnostics.items` omitted on backpressure) still fit without extra shared capacity. -/
+  saveReceiptReserveBytes : Nat := 16 * 1024
   responseBytes : Nat := 8 * 1024 * 1024
   diagnosticBytes : Nat := 256 * 1024
   diagnosticRecords : Nat := 64
@@ -118,6 +121,7 @@ private def WorkspaceText.bytes (text : WorkspaceText) : Nat :=
 
 private structure Pending where
   kind : SlotKind := .request .shared
+  reservedBytes? : Option Nat := none
   cancelled : Bool := false
   diagnostics : Array Frame := #[]
   diagnosticBytes : Nat := 0
@@ -127,11 +131,15 @@ private structure Pending where
   response? : Option Frame := none
   done : IO.Promise (Except IO.Error Unit)
 
+private def Pending.reserved (pending : Pending) (limits : Limits) : Nat :=
+  pending.reservedBytes?.getD limits.reservedResponseBytes
+
 private def Pending.bytes (pending : Pending) (limits : Limits) : Nat :=
-  limits.reservedResponseBytes + pending.diagnosticBytes +
+  let reserved := pending.reserved limits
+  reserved + pending.diagnosticBytes +
     (pending.progress?.map Frame.bytes).getD 0 +
     (pending.text?.map WorkspaceText.bytes).getD 0 +
-    ((pending.response?.map Frame.bytes).getD 0 - limits.reservedResponseBytes)
+    ((pending.response?.map Frame.bytes).getD 0 - reserved)
 
 private inductive Phase where
   | accepting
@@ -228,9 +236,14 @@ def Writer.fail (writer : Writer) (error : IO.Error) : IO Unit := do
   let some pending ← writer.state.atomically (failState error) | return
   writer.publishFailure error pending
 
+def Writer.saveReceiptReserveBytes (writer : Writer) : Nat :=
+  writer.limits.saveReceiptReserveBytes
+
 /-- Try to reserve a small terminal reply. Normal overload never fails the session. -/
-def Writer.tryReserve (writer : Writer) (budget : Budget := .shared) : IO (Option Slot) := do
+def Writer.tryReserve (writer : Writer) (budget : Budget := .shared)
+    (reservedBytes? : Option Nat := none) : IO (Option Slot) := do
   let kind : SlotKind := .request budget
+  let reservedBytes? := reservedBytes?.map (max writer.limits.reservedResponseBytes)
   let done ← IO.Promise.new
   let id? ← writer.state.atomically do
     let current ← get
@@ -239,7 +252,7 @@ def Writer.tryReserve (writer : Writer) (budget : Budget := .shared) : IO (Optio
     | .draining | .finished => throw <| IO.userError "MCP output is draining"
     | .accepting =>
         let id := current.nextId
-        let next := current.replace writer.limits id (some { kind, done })
+        let next := current.replace writer.limits id (some { kind, reservedBytes?, done })
         if !next.fits writer.limits then return none
         set { next with nextId := id + 1 }
         pure (some id)

@@ -106,7 +106,9 @@ expect_sync_result_shape() {
   local err_file="${4:-}"
   expect_json_text_eq "$json_payload" "$prefix.path" "SaveSmoke/B.lean" "$label sync path" "$err_file"
   expect_json_field_present "$json_payload" "$prefix.diagnostics.counts" "$label diagnostic counts" "$err_file"
+  expect_json_field_present "$json_payload" "$prefix.diagnostics.items" "$label diagnostic items" "$err_file"
   expect_json_field_present "$json_payload" "$prefix.readiness" "$label readiness" "$err_file"
+  expect_json_field_absent "$json_payload" "$prefix.readiness.blocking_diagnostics" "$label readiness" "$err_file"
 }
 
 echo "[beam-wrapper:diagnostics] starting blocking-error diagnostics"
@@ -135,7 +137,12 @@ echo "[beam-wrapper:diagnostics] starting blocking-error diagnostics"
     "broken sync readiness" "$broken_sync_err"
   expect_json_text_eq "$broken_sync" result.readiness.reason documentErrors \
     "broken sync readiness" "$broken_sync_err"
-  expect_json_field_absent "$broken_sync" result.diagnostics.items "broken sync final json" "$broken_sync_err"
+  expect_json_text_eq "$broken_sync" result.diagnostics.items.0.severity error \
+    "broken sync final json" "$broken_sync_err"
+  expect_json_text_eq "$broken_sync" result.diagnostics.items.0.save_blocking true \
+    "broken sync final json" "$broken_sync_err"
+  expect_json_field_absent "$broken_sync" result.diagnostics.items.0.path \
+    "broken sync compact diagnostic" "$broken_sync_err"
   if ! grep -Eq '^beam: diagnostic error SaveSmoke/B\.lean:[0-9]+:[0-9]+: ' "$broken_sync_err"; then
     echo "expected broken sync to stream an error diagnostic on stderr" >&2
     printf '%s\n' "$broken_sync" >&2
@@ -214,7 +221,7 @@ EOF
 
   guard_sync_json="$(beam_wrapper_mktemp_file guard-msgs-io-stderr-sync-json)"
   guard_sync_err="$(beam_wrapper_mktemp_file guard-msgs-io-stderr-sync-err)"
-  "$beam_script" sync SaveSmoke/B.lean +all-diagnostics >"$guard_sync_json" 2>"$guard_sync_err"
+  "$beam_script" sync SaveSmoke/B.lean --diagnostics all >"$guard_sync_json" 2>"$guard_sync_err"
   guard_sync="$(cat "$guard_sync_json")"
   if [ "$(BEAM_JSON_PAYLOAD="$guard_sync" read_json_text_field ok)" != "true" ]; then
     echo "expected IO.eprintln guard_msgs sync to succeed" >&2
@@ -269,9 +276,10 @@ EOF
   expect_no_top_level_readiness_fields "$warn_sync" result "warning-only sync" "$warn_sync_err"
   expect_json_int_at_least "$warn_sync" result.diagnostics.counts.warning 1 \
     "warning-only sync diagnostic counts" "$warn_sync_err"
-  expect_json_field_absent "$warn_sync" result.diagnostics.items "warning-only sync final json" "$warn_sync_err"
+  expect_json_field_present "$warn_sync" result.diagnostics.items "warning-only sync final json" "$warn_sync_err"
+  expect_json_field_absent "$warn_sync" result.diagnostics.items.0 "warning-only sync final json" "$warn_sync_err"
   if grep -Eq '^beam: diagnostic warning SaveSmoke/B\.lean:[0-9]+:[0-9]+: ' "$warn_sync_err"; then
-    echo "expected warning-only sync without +all-diagnostics to suppress warning diagnostics" >&2
+    echo "expected warning-only sync without --diagnostics all to suppress warning diagnostics" >&2
     printf '%s\n' "$warn_sync" >&2
     cat "$warn_sync_err" >&2
     exit 1
@@ -293,10 +301,11 @@ EOF
   expect_json_int_at_least "$warn_save" result.sync.diagnostics.counts.warning 1 \
     "warning-only save diagnostic counts" "$warn_save_err"
   expect_sync_result_shape "$warn_save" result.sync "warning-only save" "$warn_save_err"
+  expect_json_field_absent "$warn_save" result.sync.diagnostics.items.0 "warning-only save final json" "$warn_save_err"
   expect_json_text_eq "$warn_save" result.sync.readiness.save_ready true \
     "warning-only save readiness" "$warn_save_err"
   if grep -Eq '^beam: diagnostic warning SaveSmoke/B\.lean:[0-9]+:[0-9]+: ' "$warn_save_err"; then
-    echo "expected warning-only save without +all-diagnostics to suppress warning diagnostics" >&2
+    echo "expected warning-only save without --diagnostics all to suppress warning diagnostics" >&2
     printf '%s\n' "$warn_save" >&2
     cat "$warn_save_err" >&2
     exit 1
@@ -319,24 +328,26 @@ EOF
 
   warn_sync_full_json="$(beam_wrapper_mktemp_file warn-sync-full-json)"
   warn_sync_full_err="$(beam_wrapper_mktemp_file warn-sync-full-err)"
-  "$beam_script" sync SaveSmoke/B.lean +all-diagnostics >"$warn_sync_full_json" 2>"$warn_sync_full_err"
+  "$beam_script" sync SaveSmoke/B.lean --diagnostics all >"$warn_sync_full_json" 2>"$warn_sync_full_err"
   warn_sync_full="$(cat "$warn_sync_full_json")"
   if [ "$(BEAM_JSON_PAYLOAD="$warn_sync_full" read_json_text_field ok)" != "true" ]; then
-    echo "expected warning-only sync +all-diagnostics to succeed" >&2
+    echo "expected warning-only sync --diagnostics all to succeed" >&2
     printf '%s\n' "$warn_sync_full" >&2
     cat "$warn_sync_full_err" >&2
     exit 1
   fi
-  assert_json_completed_file_progress "warning-only sync +all-diagnostics" "$warn_sync_full" \
+  assert_json_completed_file_progress "warning-only sync --diagnostics all" "$warn_sync_full" \
     result.document_progress "$warn_sync_full_err"
-  expect_no_top_level_readiness_fields "$warn_sync_full" result "warning-only sync +all-diagnostics" "$warn_sync_full_err"
+  expect_no_top_level_readiness_fields "$warn_sync_full" result "warning-only sync --diagnostics all" "$warn_sync_full_err"
   expect_json_int_at_least "$warn_sync_full" result.diagnostics.counts.warning 1 \
-    "warning-only sync +all-diagnostics diagnostic counts" "$warn_sync_full_err"
-  expect_json_field_absent "$warn_sync_full" result.diagnostics.items \
-    "warning-only sync +all-diagnostics final json" "$warn_sync_full_err"
+    "warning-only sync --diagnostics all diagnostic counts" "$warn_sync_full_err"
+  expect_json_text_eq "$warn_sync_full" result.diagnostics.items.0.severity warning \
+    "warning-only sync --diagnostics all final json" "$warn_sync_full_err"
+  expect_json_text_eq "$warn_sync_full" result.diagnostics.items.0.save_blocking false \
+    "warning-only sync --diagnostics all final json" "$warn_sync_full_err"
   warn_count="$(grep -Ec '^beam: diagnostic warning SaveSmoke/B\.lean:[0-9]+:[0-9]+: ' "$warn_sync_full_err" || true)"
   if [ "$warn_count" -eq 0 ]; then
-    echo "expected warning-only sync +all-diagnostics to stream warning diagnostics" >&2
+    echo "expected warning-only sync --diagnostics all to stream warning diagnostics" >&2
     printf '%s\n' "$warn_sync_full" >&2
     cat "$warn_sync_full_err" >&2
     exit 1
@@ -363,15 +374,15 @@ EOF
 
   warn_close_save_json="$(beam_wrapper_mktemp_file warn-close-save-json)"
   warn_close_save_err="$(beam_wrapper_mktemp_file warn-close-save-err)"
-  "$beam_script" close-save SaveSmoke/B.lean +all-diagnostics >"$warn_close_save_json" 2>"$warn_close_save_err"
+  "$beam_script" close-save SaveSmoke/B.lean --diagnostics all >"$warn_close_save_json" 2>"$warn_close_save_err"
   warn_close_save="$(cat "$warn_close_save_json")"
   if [ "$(BEAM_JSON_PAYLOAD="$warn_close_save" read_json_text_field ok)" != "true" ]; then
-    echo "expected warning-only close-save +all-diagnostics to succeed" >&2
+    echo "expected warning-only close-save --diagnostics all to succeed" >&2
     printf '%s\n' "$warn_close_save" >&2
     cat "$warn_close_save_err" >&2
     exit 1
   fi
-  assert_json_completed_file_progress "warning-only close-save +all-diagnostics" "$warn_close_save" \
+  assert_json_completed_file_progress "warning-only close-save --diagnostics all" "$warn_close_save" \
     result.document_progress "$warn_close_save_err"
   expect_no_top_level_readiness_fields "$warn_close_save" result.saved.sync \
     "warning-only close-save" "$warn_close_save_err"
@@ -380,11 +391,13 @@ EOF
     "warning-only close-save diagnostic counts" "$warn_close_save_err"
   expect_sync_result_shape "$warn_close_save" result.saved.sync \
     "warning-only close-save" "$warn_close_save_err"
+  expect_json_text_eq "$warn_close_save" result.saved.sync.diagnostics.items.0.severity warning \
+    "warning-only close-save final json" "$warn_close_save_err"
   expect_json_text_eq "$warn_close_save" result.saved.sync.readiness.save_ready true \
     "warning-only close-save readiness" "$warn_close_save_err"
   warn_close_count="$(grep -Ec '^beam: diagnostic warning SaveSmoke/B\.lean:[0-9]+:[0-9]+: ' "$warn_close_save_err" || true)"
   if [ "$warn_close_count" -eq 0 ]; then
-    echo "expected warning-only close-save +all-diagnostics to stream warning diagnostics" >&2
+    echo "expected warning-only close-save --diagnostics all to stream warning diagnostics" >&2
     printf '%s\n' "$warn_close_save" >&2
     cat "$warn_close_save_err" >&2
     exit 1

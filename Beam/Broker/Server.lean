@@ -2367,7 +2367,8 @@ private def saveOleanCore
       started.document.uri started.document.version targetPath barrierOutcome.hints
       barrierOutcome.completionDiagnostics barrierProgress?
   let relPath := Beam.pathRelativeToRootOrSelf started.document.session.root path
-  let syncResult := mkSyncFileResult relPath started.document.version currentDiagnostics saveReadiness
+  let syncResult := mkSyncFileResult relPath started.document.version diagnosticScope saveReadiness
+    (maxItemsBytes? := some saveReceiptMaxDiagnosticBytes)
   -- Reject unsupported compilation before preparing outputs or invalidating the prior trace.
   if !saveReadiness.saveReady &&
       saveReadiness.saveReadyReason == Beam.LSP.Save.saveReadinessDeferredCompilationReason then
@@ -2527,7 +2528,7 @@ private def handleSyncFileOp
     (refresh : Bool := false) :
     HandlerM Response := do
   liftFailureIO <| ensureRequestNotCancelled req.cancelRef?
-  let diagnosticScope := request.diagnosticScope?.getD .errors
+  let diagnosticScope := request.diagnostics?.getD .errors
   let started ← liftFailureIO <| startTrackedDiagnosticsBarrierIO server req diagnosticScope
     emitProgress? emitDiagnostic? (refresh := refresh)
   liftHandlerIO <| traceBroker
@@ -2558,15 +2559,9 @@ private def handleSyncFileOp
     throw <| syncBarrierIncompleteFailure
       started.document.uri started.document.version targetPath barrierOutcome.hints
       barrierOutcome.completionDiagnostics fileProgress?
-  let replyDiagnostics? :=
-    if request.diagnosticsInResult?.getD false then
-      some <| streamDiagnosticsForReply started.document.session.root started.document.uri started.document.version
-        (request.diagnosticScope?.getD .errors) currentDiagnostics
-    else
-      none
   let resultPath := trackedPathLabel started.document.session.root started.document.uri
   let syncResult :=
-    mkSyncFileResult resultPath started.document.version currentDiagnostics saveReadiness replyDiagnostics?
+    mkSyncFileResult resultPath started.document.version diagnosticScope saveReadiness
   withFailureProgress fileProgress? <|
     started.document.recordCompletedSync
   liftHandlerIO <| traceBroker
@@ -2615,7 +2610,7 @@ private def handleCloseOp
     HandlerM Response := do
   let path := (← liftHandlerIO <| requireRequestDocument req).path
   if request.saveArtifacts?.getD false then
-    let saved ← saveOlean server req path (request.diagnosticScope?.getD .errors)
+    let saved ← saveOlean server req path (request.diagnostics?.getD .errors)
       emitProgress? emitDiagnostic? (closeAfter := true)
     finalizeSavedResponse saved true
   else
@@ -2822,7 +2817,7 @@ private def handleSaveOleanOp
     (emitDiagnostic? : Option (StreamDiagnostic → IO Unit) := none) :
     HandlerM Response := do
   let path := (← liftHandlerIO <| requireRequestDocument req).path
-  let saved ← saveOlean server req path (request.diagnosticScope?.getD .errors)
+  let saved ← saveOlean server req path (request.diagnostics?.getD .errors)
     emitProgress? emitDiagnostic?
   finalizeSavedResponse saved false
 

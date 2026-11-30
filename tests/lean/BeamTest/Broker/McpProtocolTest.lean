@@ -294,7 +294,8 @@ private def checkToolInputParameterUniqueness (tools : Array Json) : IO Unit := 
   let forbiddenAliases := #[
     "root", "workspace_id", "workspaceId", "includeDeclaration", "startLine",
     "startCharacter", "endLine", "endCharacter", "codeAction", "diagnosticScope",
-    "diagnosticsInResult", "full_diagnostics", "include_diagnostics"
+    "diagnostic_scope", "diagnosticsInResult", "diagnostics_in_result",
+    "full_diagnostics", "include_diagnostics"
   ]
   for tool in tools do
     let name ← IO.ofExcept <| tool.getObjValAs? String "name"
@@ -414,32 +415,24 @@ private def checkToolsListShape : IO Unit := do
   let workspaceSchema ← requireObjVal "lean_sync input schema" "workspace" syncProperties
   let workspaceProperties ← requireObjVal "workspace descriptor schema" "properties" workspaceSchema
   requireFieldPresent "workspace descriptor schema" "root" workspaceProperties
-  requireFieldPresent "lean_sync input schema" "diagnostic_scope" syncProperties
-  requireFieldPresent "lean_sync input schema" "diagnostics_in_result" syncProperties
-  let diagnosticScopeSchema ← requireObjVal "lean_sync input schema" "diagnostic_scope" syncProperties
-  let diagnosticScopeEnum ← requireObjVal "lean_sync diagnostic_scope schema" "enum"
-    diagnosticScopeSchema
-  require "lean_sync diagnostic_scope enum should expose errors/all"
-    (diagnosticScopeEnum == toJson (#[("errors" : String), "all"] : Array String))
+  requireFieldPresent "lean_sync input schema" "diagnostics" syncProperties
+  requireFieldAbsent "lean_sync input schema" "diagnostic_scope" syncProperties
+  requireFieldAbsent "lean_sync input schema" "diagnostics_in_result" syncProperties
+  let diagnosticsSchema ← requireObjVal "lean_sync input schema" "diagnostics" syncProperties
+  let diagnosticsEnum ← requireObjVal "lean_sync diagnostics schema" "enum" diagnosticsSchema
+  require "lean_sync diagnostics enum should expose errors/all"
+    (diagnosticsEnum == toJson (#[("errors" : String), "all"] : Array String))
   let referencesTool ← requireTool tools "lean_references"
   let referencesSchema ← requireClosedInputSchema "lean_references input schema" referencesTool
   let referencesProperties ← requireObjVal "lean_references input schema" "properties" referencesSchema
   requireFieldPresent "lean_references input schema" "include_declaration" referencesProperties
-  let refreshTool ← requireTool tools "lean_refresh"
-  let refreshSchema ← requireClosedInputSchema "lean_refresh input schema" refreshTool
-  let refreshProperties ← requireObjVal "lean_refresh input schema" "properties" refreshSchema
-  requireFieldPresent "lean_refresh input schema" "diagnostic_scope" refreshProperties
-  requireFieldPresent "lean_refresh input schema" "diagnostics_in_result" refreshProperties
-  let saveTool ← requireTool tools "lean_save"
-  let saveSchema ← requireClosedInputSchema "lean_save input schema" saveTool
-  let saveProperties ← requireObjVal "lean_save input schema" "properties" saveSchema
-  requireFieldPresent "lean_save input schema" "diagnostic_scope" saveProperties
-  requireFieldAbsent "lean_save input schema" "diagnostics_in_result" saveProperties
-  let closeSaveTool ← requireTool tools "lean_close_save"
-  let closeSaveSchema ← requireClosedInputSchema "lean_close_save input schema" closeSaveTool
-  let closeSaveProperties ← requireObjVal "lean_close_save input schema" "properties" closeSaveSchema
-  requireFieldPresent "lean_close_save input schema" "diagnostic_scope" closeSaveProperties
-  requireFieldAbsent "lean_close_save input schema" "diagnostics_in_result" closeSaveProperties
+  for toolName in #["lean_refresh", "lean_save", "lean_close_save"] do
+    let tool ← requireTool tools toolName
+    let schema ← requireClosedInputSchema s!"{toolName} input schema" tool
+    let properties ← requireObjVal s!"{toolName} input schema" "properties" schema
+    requireFieldPresent s!"{toolName} input schema" "diagnostics" properties
+    requireFieldAbsent s!"{toolName} input schema" "diagnostic_scope" properties
+    requireFieldAbsent s!"{toolName} input schema" "diagnostics_in_result" properties
   let feedbackTool ← requireTool tools "beam_feedback_report"
   let feedbackSchema ← requireClosedInputSchema "beam_feedback_report input schema" feedbackTool
   let feedbackProperties ← requireObjVal "beam_feedback_report input schema" "properties" feedbackSchema
@@ -1262,15 +1255,15 @@ private def checkServerBasics : IO Unit := do
     require s!"obsolete MCP field error should identify {obsoleteField}"
       (message.contains obsoleteField && message.contains "undeclared input fields")
 
-  let booleanScopeResp ← handleRpcRequest state opts "boolean diagnostic_scope rejection" 36
+  let booleanScopeResp ← handleRpcRequest state opts "boolean diagnostics rejection" 36
     "tools/call" <| some <| toolCallParams "lean_sync" <|
       withWorkspace root <| Json.mkObj [
         ("path", toJson "Demo.lean"),
-        ("diagnostic_scope", toJson true)
+        ("diagnostics", toJson true)
       ]
-  let booleanScope ← expectToolErrorCode "boolean diagnostic_scope" "invalidInput" booleanScopeResp
+  let booleanScope ← expectToolErrorCode "boolean diagnostics" "invalidInput" booleanScopeResp
   let booleanScopeMessage ← IO.ofExcept <| booleanScope.getObjValAs? String "message"
-  require "boolean diagnostic_scope error should name accepted values"
+  require "boolean diagnostics error should name accepted values"
     (booleanScopeMessage.contains "errors" && booleanScopeMessage.contains "all")
 
   let misspelledConfidentialResp ←
@@ -1390,15 +1383,14 @@ private def requireNoDiagnosticSeverity
     throw <| IO.userError
       s!"expected {label} to omit {severity} diagnostics, got {(toJson diagnostics).compress}"
 
-private def requireDiagnosticSeverityForPath
+private def requireDiagnosticSeverity
     (label : String)
     (diagnostics : Array Json)
-    (severity path : String) : IO Unit := do
+    (severity : String) : IO Unit := do
   unless diagnostics.any (fun diagnostic =>
-      (diagnostic.getObjValAs? String "path").toOption == some path &&
-        (diagnostic.getObjValAs? String "severity").toOption == some severity) do
+      (diagnostic.getObjValAs? String "severity").toOption == some severity) do
     throw <| IO.userError
-      s!"expected {label} {severity} diagnostic for {path}, got {(toJson diagnostics).compress}"
+      s!"expected {label} {severity} diagnostic, got {(toJson diagnostics).compress}"
 
 private def mcpOptionsWithPlugin : IO Beam.Mcp.Server.Options := do
   let plugin ← BeamTest.TestHarness.pluginPath
@@ -1430,17 +1422,12 @@ private def callLeanSync
     (root : System.FilePath)
     (id : Nat)
     (path : String)
-    (diagnosticScope : Beam.Broker.DiagnosticScope := .all)
-    (diagnosticsInResult : Bool := false) : IO Json := do
+    (diagnostics? : Option Beam.Broker.DiagnosticScope := some .all) : IO Json := do
   let arguments := withWorkspace root <| Json.mkObj <|
-    [
-      ("path", toJson path),
-      ("diagnostic_scope", toJson diagnosticScope)
-    ] ++
-    if diagnosticsInResult then
-      [("diagnostics_in_result", toJson true)]
-    else
-      []
+    [("path", toJson path)] ++
+    match diagnostics? with
+    | some scope => [("diagnostics", toJson scope)]
+    | none => []
   handleRpcRequestWithNotifications state opts notifications s!"lean_sync {path}" id "tools/call" <|
     some <| toolCallParams "lean_sync" arguments
 
@@ -1704,17 +1691,16 @@ private def checkDiagnosticLogForwarding : IO Unit := do
 
     writeSaveWarningFile root "-- mcp diagnostic log default"
     let defaultSyncResp ← callLeanSync state opts notifications root 2 "SaveSmoke/B.lean"
-      (diagnosticScope := .errors)
-      (diagnosticsInResult := true)
+      (diagnostics? := none)
     let defaultSyncResult ← requireObjVal "default lean_sync response" "result" defaultSyncResp
     requireJsonBool "default lean_sync result" "isError" false defaultSyncResult
     let defaultStructured ←
       requireObjVal "default lean_sync result" "structuredContent" defaultSyncResult
     let defaultDiagnostics ←
       requireDiagnosticsArray "default lean_sync structured result" defaultStructured
-    requireNoDiagnosticSeverity "default lean_sync diagnostics_in_result" defaultDiagnostics "warning"
+    requireNoDiagnosticSeverity "default lean_sync diagnostics" defaultDiagnostics "warning"
     expectNoDiagnosticLog
-      "default lean_sync with diagnostic_scope=errors"
+      "default lean_sync with diagnostics=errors"
       (← notificationsRef.get)
       "warning"
       "SaveSmoke/B.lean"
@@ -1722,20 +1708,21 @@ private def checkDiagnosticLogForwarding : IO Unit := do
     notificationsRef.set #[]
     writeSaveWarningFile root "-- mcp diagnostic log full"
     let syncResp ← callLeanSync state opts notifications root 3 "SaveSmoke/B.lean"
-      (diagnosticScope := .all)
-      (diagnosticsInResult := true)
+      (diagnostics? := some .all)
     let syncResult ← requireObjVal "lean_sync response" "result" syncResp
     requireJsonBool "lean_sync result" "isError" false syncResult
     let syncStructured ← requireObjVal "lean_sync result" "structuredContent" syncResult
     let replyDiagnostics ← requireDiagnosticsArray "lean_sync structured result" syncStructured
     if replyDiagnostics.isEmpty then
       throw <| IO.userError
-        s!"expected lean_sync diagnostics_in_result to replay diagnostics, got {syncStructured.compress}"
-    requireDiagnosticSeverityForPath
-      "lean_sync diagnostics_in_result"
-      replyDiagnostics
-      "warning"
-      "SaveSmoke/B.lean"
+        s!"expected lean_sync diagnostics=all to include diagnostics, got {syncStructured.compress}"
+    requireDiagnosticSeverity "lean_sync diagnostics=all" replyDiagnostics "warning"
+    let some firstReplyDiag := replyDiagnostics[0]?
+      | throw <| IO.userError "missing first reply diagnostic"
+    requireFieldAbsent "compact sync diagnostic omits path" "path" firstReplyDiag
+    requireFieldAbsent "compact sync diagnostic omits uri" "uri" firstReplyDiag
+    requireFieldAbsent "compact sync diagnostic omits version" "version" firstReplyDiag
+    requireJsonBool "warning item is not save_blocking" "save_blocking" false firstReplyDiag
     let warningLog ← requireDiagnosticLog (← notificationsRef.get) "warning" "warning" "SaveSmoke/B.lean"
     let params ← requireObjVal "warning log notification" "params" warningLog
     let data ← requireObjVal "warning log params" "data" params
@@ -1754,12 +1741,12 @@ private def checkDiagnosticLogForwarding : IO Unit := do
     notificationsRef.set #[]
     writeSaveWarningFile root "-- mcp warning suppressed"
     let suppressedResp ← callLeanSync state opts notifications root 5 "SaveSmoke/B.lean"
+      (diagnostics? := some .all)
     let suppressedResult ← requireObjVal "suppressed lean_sync response" "result" suppressedResp
     requireJsonBool "suppressed lean_sync result" "isError" false suppressedResult
     let suppressedStructured ← requireObjVal "suppressed lean_sync result" "structuredContent" suppressedResult
-    let suppressedDiagnostics ←
-      requireObjVal "suppressed lean_sync result" "diagnostics" suppressedStructured
-    requireFieldAbsent "suppressed lean_sync diagnostics" "items" suppressedDiagnostics
+    let suppressedItems ← requireDiagnosticsArray "suppressed lean_sync diagnostics" suppressedStructured
+    requireDiagnosticSeverity "suppressed lean_sync still returns diagnostics.items" suppressedItems "warning"
     expectNoDiagnosticLogs "warning-only after error log level" (← notificationsRef.get)
 
     let statsResp ← handleRpcRequestWithNotifications state opts notifications "beam stats" 40
@@ -1784,7 +1771,7 @@ private def checkDiagnosticLogForwarding : IO Unit := do
       "tools/call" <| some <| toolCallParams "lean_refresh" <|
         withWorkspace root <| Json.mkObj [
           ("path", toJson "SaveSmoke/B.lean"),
-          ("diagnostics_in_result", toJson true)
+          ("diagnostics", toJson "all")
         ]
     let refreshResult ← requireObjVal "lean_refresh response" "result" refreshResp
     requireJsonBool "lean_refresh result" "isError" false refreshResult
@@ -1793,13 +1780,16 @@ private def checkDiagnosticLogForwarding : IO Unit := do
     discard <| requireObjVal "lean_refresh structured result" "readiness" refreshStructured
     let refreshDiagnostics ← requireObjVal "lean_refresh structured result" "diagnostics" refreshStructured
     discard <| requireObjVal "lean_refresh diagnostics" "counts" refreshDiagnostics
+    let refreshItems ← requireDiagnosticsArray "lean_refresh structured result" refreshStructured
+    requireDiagnosticSeverity "lean_refresh diagnostics=all" refreshItems "warning"
     let refreshWorkspace ← requireObjVal "lean_refresh structured result" "workspace" refreshStructured
     requireJsonString "lean_refresh workspace" "root" expectedRoot.toString refreshWorkspace
 
     let closeSaveResp ← handleRpcRequestWithNotifications state opts notifications "lean close-save" 42
       "tools/call" <| some <| toolCallParams "lean_close_save" <|
         withWorkspace root <| Json.mkObj [
-          ("path", toJson "SaveSmoke/B.lean")
+          ("path", toJson "SaveSmoke/B.lean"),
+          ("diagnostics", toJson "all")
         ]
     let closeSaveResult ← requireObjVal "lean_close_save response" "result" closeSaveResp
     requireJsonBool "lean_close_save result" "isError" false closeSaveResult
@@ -1807,16 +1797,26 @@ private def checkDiagnosticLogForwarding : IO Unit := do
     requireJsonBool "lean_close_save structured result" "closed" true closeSaveStructured
     let saved ← requireObjVal "lean_close_save structured result" "saved" closeSaveStructured
     discard <| IO.ofExcept <| saved.getObjValAs? Nat "version"
-    discard <| requireObjVal "lean_close_save saved result" "sync" saved
+    let savedSync ← requireObjVal "lean_close_save saved result" "sync" saved
+    let savedSyncItems ← requireDiagnosticsArray "lean_close_save saved.sync" savedSync
+    requireDiagnosticSeverity "lean_close_save diagnostics=all" savedSyncItems "warning"
     let closeSaveWorkspace ←
       requireObjVal "lean_close_save structured result" "workspace" closeSaveStructured
     requireJsonString "lean_close_save workspace" "root" expectedRoot.toString closeSaveWorkspace
 
     notificationsRef.set #[]
     IO.FS.writeFile (root / "SaveSmoke" / "B.lean") "def bVal : Nat := \"broken\"\n"
-    let errorResp ← callLeanSync state opts notifications root 6 "SaveSmoke/B.lean"
+    let errorResp ← callLeanSync state opts notifications root 6 "SaveSmoke/B.lean" (diagnostics? := none)
     let errorResult ← requireObjVal "error lean_sync response" "result" errorResp
     requireJsonBool "error lean_sync result" "isError" false errorResult
+    let errorStructured ← requireObjVal "error lean_sync result" "structuredContent" errorResult
+    let errorReadiness ← requireObjVal "error lean_sync structured" "readiness" errorStructured
+    requireFieldAbsent "error lean_sync readiness omits blocking_diagnostics" "blocking_diagnostics" errorReadiness
+    let errorItems ← requireDiagnosticsArray "error lean_sync structured" errorStructured
+    require "error lean_sync returns save_blocking error in diagnostics.items"
+      (errorItems.any fun item =>
+        (item.getObjValAs? String "severity").toOption == some "error" &&
+          (item.getObjValAs? Bool "save_blocking").toOption == some true)
     let errorLog ← requireDiagnosticLog (← notificationsRef.get) "error" "error" "SaveSmoke/B.lean"
     let errorParams ← requireObjVal "error log notification" "params" errorLog
     let errorData ← requireObjVal "error log params" "data" errorParams
