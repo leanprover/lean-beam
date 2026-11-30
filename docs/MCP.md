@@ -721,14 +721,18 @@ presenting them as two messages.
 Incremental Lean diagnostics are separate `notifications/message` events with logger
 `lean.diagnostic`. Modern requests receive these logs only when that request includes
 `_meta["io.modelcontextprotocol/logLevel"]`; legacy clients use global `logging/setLevel`.
-`lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save` always return their selected
+`lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save` include a bounded selection of
 same-document diagnostics in `diagnostics.items` (errors and blockers by default, or all
-severities with `diagnostics: "all"`), so clients do not need a separate replay flag. Each item
-in `diagnostics.items` carries `range`, `severity`, `message`, `save_blocking`, and
-`completion_blocking` (without repeating `path`, `uri`, or `version`, which live on the enclosing
-result; live `lean.diagnostic` notifications keep them). Silent editor-only Lean messages, such as
+severities with `diagnostics: "all"`), capped at 16 KiB compact public JSON with a 2 KiB per-item
+JSON-encoded `message` cap, so clients do not need a separate replay flag. Each retained item
+in `diagnostics.items` carries `range`, `severity`, `message`, `save_blocking`,
+`completion_blocking`, and optional `truncated: true` when `message` was clipped (without repeating
+`path`, `uri`, or `version`, which live on the enclosing
+result; live `lean.diagnostic` notifications keep them and are bounded separately by stdout log
+queue limits). Silent editor-only Lean messages, such as
 `Goals accomplished!`, are removed from visible counts and items, except that a silent
-save-blocking error still appears in `diagnostics.items` with `save_blocking: true`.
+save-blocking error remains eligible at highest priority in `diagnostics.items` with
+`save_blocking: true` (subject to the 16 KiB payload budget and MCP save-receipt compaction).
 
 Raw Lake helper output covers configuration evaluation, dependency cloning, and save helpers;
 dependency module builds use the existing diagnostic channel. It is separate from Lean diagnostics
@@ -779,11 +783,13 @@ repeating an operation that may have committed; a projection failure does not un
 
 Known-empty arrays are emitted as `[]` (including `diagnostics.items` and
 `readiness.blocking_messages`). Optional fields are omitted when a value is unavailable,
-not applicable, or not requested—for example, `diagnostics.omitted` appears only when a committed
-save receipt dropped items to stay under the response-size safety cap,
-`readiness.blocking_evidence_inferred` appears only when `save_blocking` had to be inferred on
-fallback, and a failed probe with no successor handle omits `next_handle`. This distinguishes an
-empty collection from an absent optional value without creating configurable result schemas.
+not applicable, or not requested—for example, `diagnostics.omitted` appears only when
+`diagnostics.items` omitted selected items under its 16 KiB payload budget (or under MCP
+save-receipt stdout backpressure), `truncated: true` appears on an item only when its `message` was
+clipped, `readiness.blocking_evidence_inferred` appears only when `save_blocking` had to be
+inferred on fallback, and a failed probe with no successor handle omits `next_handle`. This
+distinguishes an empty collection from an absent optional value without creating configurable
+result schemas.
 Structured operation results are always JSON objects. If an operation's underlying value is an
 array, scalar, or `null`, MCP places that value under `value` in `structuredContent`, and the CLI
 places it under `value` inside the `result` object. This wrapper is present even when no
@@ -895,8 +901,8 @@ tool argument on the synced-document tools listed below. Log delivery is session
 
 | Tool or family | With `_meta.progressToken` | Without a token | Diagnostic argument | Stable final result |
 | --- | --- | --- | --- | --- |
-| `lean_sync`, `lean_refresh` | Preparation, throttled Lake setup, and file-progress updates. | One `beam.status` on the first setup observation or after two seconds. | `diagnostics` | Path/version, complete diagnostic counts, unified `diagnostics.items`, readiness, and `document_progress`. |
-| `lean_save`, `lean_close_save` | Preparation, throttled Lake setup, and file-progress updates. | One `beam.status` on the first setup observation or after two seconds. | `diagnostics` | Checkpoint result embedding the same sync/readiness result (with bounded `diagnostics.items` safety cap) and `document_progress`. |
+| `lean_sync`, `lean_refresh` | Preparation, throttled Lake setup, and file-progress updates. | One `beam.status` on the first setup observation or after two seconds. | `diagnostics` | Path/version, complete diagnostic counts, bounded unified `diagnostics.items` (16 KiB / 2 KiB), readiness, and `document_progress`. |
+| `lean_save`, `lean_close_save` | Preparation, throttled Lake setup, and file-progress updates. | One `beam.status` on the first setup observation or after two seconds. | `diagnostics` | Checkpoint result embedding the same bounded sync/readiness result and `document_progress`. |
 | `lean_run_at`, `lean_run_at_handle` | Preparation, Lake setup when observed, and file progress when Lean publishes it. | One `beam.status` on the first setup observation or after two seconds. | None | Run result messages, traces, proof state, optional handle, and `document_progress` when available; no full-file diagnostic replay. |
 | `lean_run_with`, `lean_run_with_linear` | Preparation and file progress when Lean publishes it. | One `beam.status` after two seconds. | None | Continuation result, optional next handle, and `document_progress` when available. |
 | `lean_update` | Preparation phase only. | One `beam.status` after two seconds. | None | New document version and changed flag; no readiness barrier. |
@@ -914,23 +920,26 @@ calls remain quiet.
 For `lean_sync`, `lean_refresh`, `lean_save`, and `lean_close_save`, the `diagnostics` argument
 controls both live `lean.diagnostic` candidates and final `diagnostics.items`:
 
-| `diagnostics` | Live `lean.diagnostic` candidates | Final `diagnostics.items` |
+| `diagnostics` | Live `lean.diagnostic` candidates | Final `diagnostics.items` (eligible set before 16 KiB / 2 KiB bounds) |
 | --- | --- | --- |
-| omitted or `"errors"` | Errors, completion blockers, and transient Lake setup progress (projected as status/progress) | All blockers (`save_blocking` / `completion_blocking`, including silent blockers) and errors |
-| `"all"` | Errors, warnings, information, hints, and transient Lake setup progress | All blockers (including silent blockers), errors, warnings, information, and hints |
+| omitted or `"errors"` | Errors, completion blockers, and transient Lake setup progress (projected as status/progress) | Blockers (`save_blocking` / `completion_blocking`, including silent blockers) and errors |
+| `"all"` | Errors, warnings, information, hints, and transient Lake setup progress | Blockers (including silent blockers), errors, warnings, information, and hints |
 
 Silent save-blocking errors appear only in the terminal `diagnostics.items` (not in live
-`lean.diagnostic` notifications). Diagnostic counts and readiness remain complete regardless of this
-display choice. `lean_save` and `lean_close_save` sync payloads (both committed receipts and refused
-save `error.data.sync`) also cap `diagnostics.items` at 1 MiB (retaining blockers first, then
-errors, then remaining severities in source order; if a single blocker exceeds the budget, a
-truncated located preview is kept rather than dropping it) and report `diagnostics.omitted` when
-items were omitted. Under MCP stdout backpressure, `lean_save` and `lean_close_save` pre-reserve a 16 KiB reply slot
-and first degrade by omitting `diagnostics.items` (recording `diagnostics.omitted`); if even a
-compacted or clean long-path receipt exceeds the pre-reserved slot under saturation, Beam emits
-`-32023` (`outputLimit`) carrying bounded scalar checkpoint confirmation (`committed: true`,
-`version`, `source_hash`, and `closed` when applicable) instead of bare `outputLimit`. Plain
-`lean_sync` and `lean_refresh` are not silently compacted on stdout saturation.
+`lean.diagnostic` notifications). `diagnostics.counts` and `readiness` always remain complete
+regardless of this selector or payload truncation. Across `lean_sync`, `lean_refresh`, `lean_save`,
+and `lean_close_save` (including failed-save `data.sync`), each `diagnostics.items` entry caps its
+JSON-encoded `message` at 2 KiB (70/30 head+tail truncation when budget allows, setting
+`truncated: true`) and the compact public `diagnostics.items` JSON array is capped at 16 KiB,
+packing blockers > non-blocking errors > warnings > info/hint and restoring producer order while
+reporting `diagnostics.omitted` when selected items were dropped. Under MCP stdout backpressure,
+`lean_save` and `lean_close_save` additionally pre-reserve a 16 KiB reply slot and first degrade by
+omitting `diagnostics.items` (accumulating into `diagnostics.omitted`); if even a compacted or
+clean long-path receipt exceeds the pre-reserved slot under saturation, Beam emits `-32023`
+(`outputLimit`) carrying bounded scalar checkpoint confirmation (`committed: true`, `version`,
+`source_hash`, and `closed` when applicable) instead of bare `outputLimit`. Plain `lean_sync` and
+`lean_refresh` are not silently compacted on stdout saturation; live notification overflow is
+reported separately under `_meta["lean-beam/output"].diagnostics_omitted`.
 
 The active log level applies after the diagnostic filter and never suppresses
 `notifications/progress` or fields in the final result. The legacy server starts at `debug`, so all

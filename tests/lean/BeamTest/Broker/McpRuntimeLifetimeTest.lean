@@ -669,8 +669,8 @@ private def checkReserveReleaseOnFailure : IO Unit :=
     require "each failed start has an internal-error reply"
       ((← repliesWithCode frames (-32603)) == 3)
 
-private def makeWarningItems (count : Nat) : Json :=
-  Json.arr <| (Array.range count).map fun i => Json.mkObj [
+private def makeWarningItems (count : Nat) (truncateFirst : Bool := false) : Json :=
+  Json.arr <| (Array.range count).map fun i => Json.mkObj <| [
     ("range", Json.mkObj [
       ("start", Json.mkObj [("line", toJson i), ("character", toJson (0 : Nat))]),
       ("end", Json.mkObj [("line", toJson i), ("character", toJson (4 : Nat))])
@@ -679,9 +679,10 @@ private def makeWarningItems (count : Nat) : Json :=
     ("message", toJson (s!"unused variable w{i}: " ++ String.ofList (List.replicate 180 'w'))),
     ("save_blocking", toJson false),
     ("completion_blocking", toJson false)
-  ]
+  ] ++ if truncateFirst && i == 0 then [("truncated", toJson true)] else []
 
-private def sampleSaveStructured (warningCount : Nat) : Json :=
+private def sampleSaveStructured (warningCount : Nat) (preOmitted : Nat := 0) : Json :=
+  let totalWarnings := warningCount + preOmitted
   Json.mkObj [
     ("workspace", Json.mkObj [("root", toJson "/work/demo")]),
     ("path", toJson "Main.lean"),
@@ -695,17 +696,17 @@ private def sampleSaveStructured (warningCount : Nat) : Json :=
     ("sync", Json.mkObj [
       ("path", toJson "Main.lean"),
       ("version", toJson (3 : Nat)),
-      ("diagnostics", Json.mkObj [
+      ("diagnostics", Json.mkObj <| [
         ("counts", Json.mkObj [
           ("error", toJson (0 : Nat)),
-          ("warning", toJson warningCount),
+          ("warning", toJson totalWarnings),
           ("information", toJson (0 : Nat)),
           ("hint", toJson (0 : Nat)),
           ("unknown", toJson (0 : Nat)),
-          ("total", toJson warningCount)
+          ("total", toJson totalWarnings)
         ]),
-        ("items", makeWarningItems warningCount)
-      ]),
+        ("items", makeWarningItems warningCount (truncateFirst := preOmitted > 0))
+      ] ++ if preOmitted > 0 then [("omitted", toJson preOmitted)] else []),
       ("readiness", Json.mkObj [
         ("save_ready", toJson true),
         ("reason", toJson "ok"),
@@ -758,7 +759,7 @@ private def checkCommittedSaveReceiptUnderBackpressure : IO Unit := do
       let some _ ← IO.wait entered.result?
         | throw <| IO.userError "backpressure fixture never blocked its writer"
 
-      let saveStructured := sampleSaveStructured 20
+      let saveStructured := sampleSaveStructured 20 5
       let saveResp := Beam.Mcp.successResponse (.str "save") (Beam.Mcp.callToolResult saveStructured)
       let closeSaveStructured := Json.mkObj [
         ("workspace", Json.mkObj [("root", toJson "/work/demo")]),
@@ -853,7 +854,9 @@ private def checkCommittedSaveReceiptUnderBackpressure : IO Unit := do
       let saveDiags ← requireObjVal "save sync" "diagnostics" saveSync
       require "save receipt compacted items to empty"
         ((← IO.ofExcept <| saveDiags.getObjValAs? (Array Json) "items").isEmpty)
-      requireJsonInt "save receipt recorded exact omitted count" "omitted" 20 saveDiags
+      requireJsonInt "save receipt accumulated pre-bounded and compacted omitted counts" "omitted" 25 saveDiags
+      let saveCounts ← requireObjVal "save diagnostics" "counts" saveDiags
+      requireJsonInt "save receipt preserves complete warning count" "warning" 25 saveCounts
       let saveContent ← IO.ofExcept <| saveRes.getObjValAs? (Array Json) "content"
       let saveText ← IO.ofExcept <| saveContent[0]!.getObjValAs? String "text"
       require "save content text matches compacted structuredContent"
@@ -868,7 +871,7 @@ private def checkCommittedSaveReceiptUnderBackpressure : IO Unit := do
       requireJsonString "close-save receipt preserves source_hash" "source_hash" "9a9bdc9950870951" closeSaved
       let closeDiags ← requireObjVal "close-save sync" "diagnostics"
         (← requireObjVal "close-save saved" "sync" closeSaved)
-      requireJsonInt "close-save receipt recorded exact omitted count" "omitted" 20 closeDiags
+      requireJsonInt "close-save receipt accumulated pre-bounded and compacted omitted counts" "omitted" 25 closeDiags
 
       let errFrame ← findById "post-commit-err"
       requireFieldAbsent "post-commit failure receipt did not degrade to JSON-RPC error" "error" errFrame
@@ -880,7 +883,7 @@ private def checkCommittedSaveReceiptUnderBackpressure : IO Unit := do
       requireJsonString "post-commit failure preserves saved.source_hash" "source_hash" "9a9bdc9950870951" errSaved
       let errDiags ← requireObjVal "post-commit failure sync" "diagnostics"
         (← requireObjVal "post-commit failure saved" "sync" errSaved)
-      requireJsonInt "post-commit failure recorded exact omitted count" "omitted" 20 errDiags
+      requireJsonInt "post-commit failure accumulated pre-bounded and compacted omitted counts" "omitted" 25 errDiags
 
       let longPathFrame ← findById "long-path-save"
       let longPathErr ← requireObjVal "long-path clean save degraded to minimal committed error" "error" longPathFrame

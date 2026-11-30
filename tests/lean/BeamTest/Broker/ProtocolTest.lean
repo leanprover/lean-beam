@@ -556,6 +556,47 @@ private def checkSyncFileResultDecode : IO Unit := do
   expectDecodeFailure SyncFileResult "sync result with retired blockingDiagnostics" <|
     syncFileResultJson 7 retiredReadiness
 
+  let diagBase : SyncDiagnostic := {
+    range := lspRange 1 0 4
+    severity? := some .error
+    message := "type mismatch"
+    saveBlocking := true
+    completionBlocking := false
+  }
+  let diagBaseJson := toJson diagBase
+  requireFieldAbsent "untruncated broker SyncDiagnostic omits truncated" "truncated" diagBaseJson
+  requireFieldAbsent "untruncated public SyncDiagnostic omits truncated" "truncated"
+    (syncDiagnosticPublicJson diagBase)
+  let decodedBase ← expectOk "SyncDiagnostic missing truncated decodes false" <|
+    fromJson? (α := SyncDiagnostic) diagBaseJson
+  require "SyncDiagnostic missing truncated defaults to false" (!decodedBase.truncated)
+  let decodedExplicitFalse ← expectOk "SyncDiagnostic explicit truncated=false decodes false" <|
+    fromJson? (α := SyncDiagnostic) (diagBaseJson.setObjVal! "truncated" (toJson false))
+  require "SyncDiagnostic explicit truncated=false decodes false" (!decodedExplicitFalse.truncated)
+  requireFieldAbsent "SyncDiagnostic explicit truncated=false re-encodes without key"
+    "truncated" (toJson decodedExplicitFalse)
+
+  let diagNoSeverity : SyncDiagnostic := { diagBase with severity? := none }
+  let diagNoSeverityJson := toJson diagNoSeverity
+  requireFieldAbsent "broker SyncDiagnostic without severity omits severity" "severity" diagNoSeverityJson
+  requireJsonString "public SyncDiagnostic without severity emits unknown"
+    "severity" "unknown" (syncDiagnosticPublicJson diagNoSeverity)
+  let decodedNoSeverity ← expectOk "SyncDiagnostic without severity round-trips" <|
+    fromJson? (α := SyncDiagnostic) diagNoSeverityJson
+  require "SyncDiagnostic without severity decodes none" decodedNoSeverity.severity?.isNone
+
+  let diagTruncated : SyncDiagnostic := { diagBase with truncated := true }
+  let diagTruncatedJson := toJson diagTruncated
+  requireJsonBool "truncated broker SyncDiagnostic emits truncated=true"
+    "truncated" true diagTruncatedJson
+  requireJsonBool "truncated public SyncDiagnostic emits truncated=true"
+    "truncated" true (syncDiagnosticPublicJson diagTruncated)
+  let decodedTruncated ← expectOk "truncated SyncDiagnostic round-trips" <|
+    fromJson? (α := SyncDiagnostic) diagTruncatedJson
+  require "truncated SyncDiagnostic round-trip preserves truncated=true" decodedTruncated.truncated
+  expectDecodeFailure SyncDiagnostic "SyncDiagnostic rejects non-boolean truncated" <|
+    diagBaseJson.setObjVal! "truncated" (toJson "yes")
+
 private def checkFailureResponseConversions : IO Unit := do
   for code in BrokerFailureCode.all do
     require s!"broker failure code '{code.name}' should round-trip from its wire name"

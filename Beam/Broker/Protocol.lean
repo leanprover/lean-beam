@@ -765,6 +765,13 @@ instance : FromJson SyncDiagnosticCounts where
       unknown
     }
 
+def diagnosticSeverityName : Option Lsp.DiagnosticSeverity → String
+  | some .error => "error"
+  | some .warning => "warning"
+  | some .information => "information"
+  | some .hint => "hint"
+  | none => "unknown"
+
 /-- Same-document diagnostic entry used in `diagnostics.items` and completion-blocker payloads. -/
 structure SyncDiagnostic where
   range : Lsp.Range
@@ -772,23 +779,53 @@ structure SyncDiagnostic where
   message : String
   saveBlocking : Bool := false
   completionBlocking : Bool := false
-  deriving Inhabited, ToJson, BEq, Repr
+  /-- True when `message` was clipped to stay within the per-diagnostic or per-call byte budget. -/
+  truncated : Bool := false
+  deriving Inhabited, BEq, Repr
+
+instance : ToJson SyncDiagnostic where
+  toJson diag :=
+    Json.mkObj <|
+      [("range", toJson diag.range)] ++
+      (match diag.severity? with
+      | some severity => [("severity", toJson severity)]
+      | none => []) ++
+      [
+        ("message", toJson diag.message),
+        ("saveBlocking", toJson diag.saveBlocking),
+        ("completionBlocking", toJson diag.completionBlocking)
+      ] ++
+      (if diag.truncated then [("truncated", toJson true)] else [])
+
+/-- Public CLI/MCP compact JSON encoding of `SyncDiagnostic`, shared by byte budgeting and output projection. -/
+def syncDiagnosticPublicJson (diag : SyncDiagnostic) : Json :=
+  Json.mkObj <|
+    [
+      ("range", toJson diag.range),
+      ("severity", toJson <| diagnosticSeverityName diag.severity?),
+      ("message", toJson diag.message),
+      ("save_blocking", toJson diag.saveBlocking),
+      ("completion_blocking", toJson diag.completionBlocking)
+    ] ++
+    (if diag.truncated then [("truncated", toJson true)] else [])
 
 instance : FromJson SyncDiagnostic where
   fromJson? json := do
     requireOnlyJsonFields "sync diagnostic"
-      #["range", "severity", "message", "saveBlocking", "completionBlocking"] json
+      #["range", "severity", "message", "saveBlocking", "completionBlocking", "truncated"] json
     let range ← json.getObjValAs? Lsp.Range "range"
     let severity? ← optionalField? (α := Lsp.DiagnosticSeverity) json "severity"
     let message ← json.getObjValAs? String "message"
     let saveBlocking? ← optionalField? (α := Bool) json "saveBlocking"
     let completionBlocking? ← optionalField? (α := Bool) json "completionBlocking"
+    let truncated? ← optionalField? (α := Bool) json "truncated"
     pure {
       range
       severity?
       message
       saveBlocking := saveBlocking?.getD false
       completionBlocking := completionBlocking?.getD false
+      truncated := truncated?.getD false
     }
 
 structure SyncBlockingCommandMessage where
@@ -893,8 +930,8 @@ instance : FromJson StreamDiagnostic where
 structure SyncResultDiagnostics where
   counts : SyncDiagnosticCounts := {}
   items : Array SyncDiagnostic := #[]
-  /-- Count of selected diagnostics omitted to keep a committed save/close-save receipt within
-  hard transport/MCP output limits. -/
+  /-- Count of selected diagnostics omitted to keep `diagnostics.items` within its byte budget
+  (or omitted under MCP save-receipt stdout backpressure). -/
   omitted : Nat := 0
   deriving Inhabited, BEq, Repr
 
