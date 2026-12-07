@@ -328,10 +328,13 @@ request dispatcher and runtime teardown boundary.
 
 ## Public Tools
 
-`tools/list` contains:
+Under the default `core` toolset (`--toolset core`), `tools/list` exposes the compact 11-tool
+authoring surface (`beam_version`, `lean_drop_workspace`, `lean_update`, `lean_sync`,
+`lean_refresh`, `lean_run_at`, `lean_goals`, `lean_todo`, `lean_save`, `lean_close_save`, and
+`lean_close`). With `--toolset full`, `tools/list` contains all 24 tools:
 
-- process utilities: `beam_version`, `beam_stats`
-- workspace-bound feedback report: `beam_feedback_report`
+- process utilities: `beam_version`, `beam_stats` (`full` only)
+- workspace-bound feedback report: `beam_feedback_report` (`full` only)
 - cache eviction: `lean_drop_workspace`
 - curated Lean operations projected from `Beam.Lean.Operation`
 
