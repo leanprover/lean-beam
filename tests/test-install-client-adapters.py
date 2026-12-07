@@ -417,12 +417,12 @@ printf 'manual=%s\n' "${manual_mcp_targets[*]}"
         self.assertFalse((Path(self.env["VIBE_HOME"]) / "config.toml").exists())
 
         result = self.run_installer("""
-mcp_toolset=core
+mcp_toolset=full
 register_vibe_mcp_server
 print_manual_mcp_steps
 """)
         self.assert_success(result)
-        self.assertIn('args = ["--toolset", "core"]', result.stderr)
+        self.assertIn('args = ["--toolset", "full"]', result.stderr)
         self.assertFalse((Path(self.env["VIBE_HOME"]) / "config.toml").exists())
 
     def test_toml_move_failure_leaves_config_and_cleans_stage(self):

@@ -11,8 +11,8 @@ namespace Beam.Install.Agy
 open Beam.Config Lean
 open Beam.Cli.ClientDoctor (isBlankJson parseAgyConfig withoutBOM)
 
-private def coreToolsetArgs : Json :=
-  .arr #[.str "--toolset", .str "core"]
+private def fullToolsetArgs : Json :=
+  .arr #[.str "--toolset", .str "full"]
 
 private def hex4? : List Char → Option (Nat × List Char)
   | a :: b :: c :: d :: rest => do
@@ -116,7 +116,7 @@ private def edit? (path command toolset text : String) (showPreview : Bool) : IO
   let launch ← IO.ofExcept ((Agy.validateEntry prior (install := true)).mapError
     (fun error => conflict error.message))
   let desiredArgs? :=
-    if toolset == "core" then some coreToolsetArgs
+    if toolset == "full" then some fullToolsetArgs
     else if !launch.args.isEmpty then none
     else field? prior "args"
   let changes := [
