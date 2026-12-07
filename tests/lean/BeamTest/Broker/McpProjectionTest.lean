@@ -2216,12 +2216,142 @@ private def checkCodeActionResolveNormalization : IO Unit := do
   discard <| requireObjVal "code_action_resolve result" "code_action" normalized
   requireFieldAbsent "code_action_resolve result" "codeAction" normalized
 
+private def checkResponsePayloadBounds : IO Unit := do
+  -- 1. proof_state.goals: small proof states stay unchanged; high-fanout states bound to 16 KiB.
+  let smallState : Beam.LSP.Lib.ProofState := { goals := #[{ target := "1 + 1 = 2" }] }
+  let smallStateJson := Beam.Output.proofStateJson smallState
+  requireFieldAbsent "small proof_state omits omitted" "omitted" smallStateJson
+  let bigTarget := String.ofList (List.replicate 600 'x')
+  let manyGoals : Beam.LSP.Lib.ProofState := {
+    goals := (Array.range 60).map fun i => {
+      userName? := some s!"case_{i}"
+      target := s!"goal_{i} : {bigTarget}"
+    }
+  }
+  let boundedGoalsResp ← expectToolOk "bounded goals response" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .goals)
+      (Beam.Broker.Response.success <| toJson manyGoals)
+  let boundedGoalsArr ← IO.ofExcept <| boundedGoalsResp.getObjValAs? (Array Json) "goals"
+  require "bounded goals keeps at least one goal and omits overflow"
+    (boundedGoalsArr.size > 0 && boundedGoalsArr.size < 60)
+  require "bounded goals array fits within 16 KiB"
+    ((Json.arr boundedGoalsArr).compress.utf8ByteSize <= Beam.Output.maxProofStateBytes)
+  requireJsonInt "bounded goals reports exact omitted count" "omitted"
+    (Int.ofNat (60 - boundedGoalsArr.size)) boundedGoalsResp
+
+  -- An individually oversized single goal must NEVER collapse to goals: [].
+  let hugeTarget := String.ofList (List.replicate 25000 't')
+  let hugeHyps : Array Beam.LSP.Lib.GoalHyp := (Array.range 40).map fun i => {
+    names := #[s!"h{i}"]
+    type := String.ofList (List.replicate 600 'h')
+  }
+  let oversizedGoalState : Beam.LSP.Lib.ProofState := {
+    goals := #[{ target := hugeTarget, hyps := hugeHyps }]
+  }
+  let clippedStateJson := Beam.Output.proofStateJson oversizedGoalState
+  let clippedGoals ← IO.ofExcept <| clippedStateJson.getObjValAs? (Array Json) "goals"
+  require "oversized single goal never yields empty goals array" (clippedGoals.size == 1)
+  requireFieldAbsent "single clipped goal has no omitted goals" "omitted" clippedStateJson
+  let some firstGoal := clippedGoals[0]? | throw <| IO.userError "missing clipped first goal"
+  requireJsonBool "oversized single goal marks truncated" "truncated" true firstGoal
+  require "clipped single goal fits within 16 KiB"
+    ((Json.arr clippedGoals).compress.utf8ByteSize <= Beam.Output.maxProofStateBytes)
+
+  -- 2. runAt messages: 2 KiB per-message head+tail clip + 16 KiB array cap + omitted_messages.
+  let longMsg := "HEADER:" ++ String.ofList (List.replicate 4000 'm') ++ ":TAIL"
+  let manyMessages : Array Beam.LSP.RunAt.Message := (Array.range 20).map fun i => {
+    severity := .error
+    text := s!"msg_{i}: {longMsg}"
+  }
+  let runAtBig := Json.mkObj [
+    ("success", toJson false),
+    ("messages", toJson manyMessages),
+    ("traces", toJson (#[] : Array String)),
+    ("proofState", toJson manyGoals)
+  ]
+  let runAtBounded ← expectToolOk "bounded runAt response" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .runAt)
+      (Beam.Broker.Response.success runAtBig)
+  let boundedMsgs ← IO.ofExcept <| runAtBounded.getObjValAs? (Array Json) "messages"
+  require "bounded runAt messages keeps prefix and drops overflow"
+    (boundedMsgs.size > 0 && boundedMsgs.size < 20)
+  require "bounded runAt messages fits within 16 KiB"
+    ((Json.arr boundedMsgs).compress.utf8ByteSize <= Beam.Output.maxRunAtMessagesBytes)
+  requireJsonInt "bounded runAt reports exact omitted_messages" "omitted_messages"
+    (Int.ofNat (20 - boundedMsgs.size)) runAtBounded
+  let some firstMsg := boundedMsgs[0]? | throw <| IO.userError "missing first runAt message"
+  requireJsonBool "oversized runAt message marks truncated" "truncated" true firstMsg
+  let firstMsgText ← IO.ofExcept <| firstMsg.getObjValAs? String "text"
+  require "head+tail truncation preserves message header and tail"
+    (firstMsgText.contains "HEADER:" && firstMsgText.contains ":TAIL")
+  let cliRunAtEnvelope ← expectToolOk "CLI bounded runAt parity" <|
+    (Beam.Cli.prepareOperationResponse (.broker .runAt) (Beam.Broker.Response.success runAtBig)).map (·.json)
+  let cliRunAt ← requireObjVal "CLI bounded runAt result" "result" cliRunAtEnvelope
+  require "CLI and MCP bounded runAt projections match" (cliRunAt == runAtBounded)
+
+  -- 3. workspace_symbols: workspace-local prioritization + 50-item / 16 KiB cap.
+  let mkSym (name uri : String) : Json := Json.mkObj [
+    ("name", toJson name),
+    ("kind", toJson (12 : Nat)),
+    ("location", Json.mkObj [("uri", toJson uri)])
+  ]
+  let rootPath := System.FilePath.mk "/repo"
+  let rootUri := System.Uri.pathToUri rootPath
+  let rawWsSyms := Json.arr <|
+    ((Array.range 60).map fun i => mkSym s!"Std.sym_{i}" "file:///stdlib/Init.lean") ++
+    #[mkSym "Local.a" s!"{rootUri}/Local/A.lean", mkSym "Local.b" s!"{rootUri}/Local/B.lean"] ++
+    #[mkSym "Sibling.c" s!"{rootUri}2/Other.lean"]
+  let prioritized := Beam.Broker.prioritizeWorkspaceSymbols rootPath rawWsSyms
+  let prioArr ← match prioritized with
+    | .arr xs => pure xs
+    | _ => throw <| IO.userError "prioritizeWorkspaceSymbols must preserve array"
+  require "workspace-local symbols come first without matching sibling prefix"
+    ((prioArr[0]!.getObjValAs? String "name").toOption == some "Local.a" &&
+     (prioArr[1]!.getObjValAs? String "name").toOption == some "Local.b" &&
+     (prioArr[2]!.getObjValAs? String "name").toOption == some "Std.sym_0")
+  let wsResp ← expectToolOk "bounded workspace_symbols" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .workspaceSymbols)
+      (Beam.Broker.Response.success prioritized)
+  let wsKept ← IO.ofExcept <| wsResp.getObjValAs? (Array Json) "value"
+  require "workspace_symbols respects 50-item and 16 KiB caps"
+    (wsKept.size <= Beam.Output.maxWorkspaceSymbols &&
+     (Json.arr wsKept).compress.utf8ByteSize <= Beam.Output.maxSymbolListBytes)
+  require "workspace_symbols keeps prioritized local symbols"
+    ((wsKept[0]!.getObjValAs? String "name").toOption == some "Local.a")
+  requireJsonInt "workspace_symbols reports exact omitted count" "omitted"
+    (Int.ofNat (63 - wsKept.size)) wsResp
+  let smallWsResp ← expectToolOk "small workspace_symbols" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .workspaceSymbols)
+      (Beam.Broker.Response.success <| Json.arr #[mkSym "Local.a" s!"{rootUri}/Local/A.lean"])
+  requireFieldAbsent "small workspace_symbols omits omitted" "omitted" smallWsResp
+
+  -- 4. document_symbols: 16 KiB cap + oversized top-level namespace child trimming.
+  let manyChildren := Json.arr <| (Array.range 200).map fun i => Json.mkObj [
+    ("name", toJson s!"decl_{i}_{String.ofList (List.replicate 80 'd')}"),
+    ("kind", toJson (12 : Nat))
+  ]
+  let bigNamespace := Json.mkObj [
+    ("name", toJson "BigNamespace"),
+    ("kind", toJson (3 : Nat)),
+    ("children", manyChildren)
+  ]
+  let docResp ← expectToolOk "bounded document_symbols" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .documentSymbols)
+      (Beam.Broker.Response.success <| Json.arr #[bigNamespace, mkSym "Trailing" ""])
+  let docKept ← IO.ofExcept <| docResp.getObjValAs? (Array Json) "value"
+  require "oversized document_symbols namespace is trimmed instead of emptied" (docKept.size == 1)
+  requireJsonBool "trimmed namespace marks truncated" "truncated" true docKept[0]!
+  requireJsonInt "document_symbols reports omitted trailing top-level symbols" "omitted" 1 docResp
+  require "bounded document_symbols value fits within 16 KiB"
+    ((Json.arr docKept).compress.utf8ByteSize <= Beam.Output.maxSymbolListBytes)
+
 def main : IO Unit := do
   checkToolNames
   checkToolDescriptors
   checkBrokerRequestAdapters
   checkPublicInputDiagnostics
   checkRunAtNormalization
+  checkResponsePayloadBounds
   checkSyncAndSaveNormalization
   checkCrossSurfaceResultParity
   checkProfileWireRoundTrip

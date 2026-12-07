@@ -126,7 +126,7 @@ private def headOnlyMarkerBytes : Nat := stringJsonContentBytes headOnlyMarker
 Uses a 70/30 head+tail split when budget allows so both opening error headers (`type mismatch`,
 `unsolved goals`) and closing goal targets (`⊢ ...`) survive; falls back to head-only for small
 preview budgets, and returns `none` when even quotes + marker cannot fit. -/
-private def truncateMessageToJsonBytes (maxJsonBytes : Nat) (message : String) :
+def truncateMessageToJsonBytes (maxJsonBytes : Nat) (message : String) :
     Option (String × Bool) :=
   if fitsJsonStringBytes message maxJsonBytes then
     some (message, false)
@@ -286,5 +286,24 @@ def mkSyncFileResult
     }
     readiness := syncResultReadiness readiness
   }
+
+/-- Stably partition workspace-local LSP `SymbolInformation` entries before external/library entries
+so downstream response bounds preserve project declarations ahead of imported stdlib matches. -/
+def prioritizeWorkspaceSymbols (root : System.FilePath) (result : Json) : Json :=
+  match result with
+  | .arr items =>
+      let rootUri := System.Uri.pathToUri root
+      let rootPrefix := if rootUri.endsWith "/" then rootUri else rootUri ++ "/"
+      let isLocal (item : Json) : Bool :=
+        match item.getObjVal? "location" with
+        | .ok loc =>
+            match loc.getObjValAs? String "uri" with
+            | .ok uri => uri == rootUri || uri.startsWith rootPrefix
+            | .error _ => false
+        | .error _ => false
+      let (localItems, otherItems) := items.foldl (init := (#[], #[])) fun (loc, oth) item =>
+        if isLocal item then (loc.push item, oth) else (loc, oth.push item)
+      .arr (localItems ++ otherItems)
+  | other => other
 
 end Beam.Broker

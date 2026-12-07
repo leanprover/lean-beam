@@ -2767,7 +2767,7 @@ private def handleWorkspaceSymbolsOp
   liftHandlerIO <| propagatePendingCancellation session pending
   let result ← awaitPending pending
   withCurrentMatchingSession server req.cancelRef? session fun _ => pure ()
-  pure <| Response.success result.result
+  pure <| Response.success (prioritizeWorkspaceSymbols session.root result.result)
 
 private def codeActionResolveSourceUri
     (action : CodeAction) : Except ResponseFailure DocumentUri := do
