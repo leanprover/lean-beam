@@ -53,7 +53,7 @@ register_claude_mcp=0
 register_opencode_mcp=0
 register_vibe_mcp=0
 register_agy_mcp=0
-mcp_toolset="full"
+mcp_toolset="core"
 install_all_validated=0
 add_to_current=0
 dont_ask=0
@@ -244,8 +244,8 @@ Optional flags:
   --agy-mcp     register lean-beam-mcp with Antigravity
   --agy-home    Antigravity home directory (contains .gemini/config) for --agy and --agy-mcp
   --all-mcp     register Codex/Claude/Antigravity MCP and show OpenCode/Mistral Vibe MCP setup
-  --mcp-toolset <full|core>
-                MCP toolset to register (default: full; core exposes 11 core tools)
+  --mcp-toolset <core|full>
+                MCP toolset to register (default: core; full exposes all 24 tools)
   -h, --help    show this help
 
 Environment:
@@ -1584,7 +1584,7 @@ print_install_plan() {
       print_field "Antigravity MCP" "$agy_physical_config"
     fi
   fi
-  if [ "$mcp_toolset" = core ] && {
+  if [ "$mcp_toolset" = full ] && {
     [ "$register_codex_mcp" -eq 1 ] || [ "$register_claude_mcp" -eq 1 ] ||
     [ "$register_opencode_mcp" -eq 1 ] || [ "$register_vibe_mcp" -eq 1 ] ||
     [ "$register_agy_mcp" -eq 1 ]
@@ -2032,8 +2032,8 @@ print_manual_mcp_steps() {
     print_field "run" "opencode mcp add"
     print_field "name" "lean-beam"
     print_field "type" "local"
-    if [ "$mcp_toolset" = "core" ]; then
-      print_field "command" "$bin_home/lean-beam-mcp --toolset core"
+    if [ "$mcp_toolset" = "full" ]; then
+      print_field "command" "$bin_home/lean-beam-mcp --toolset full"
     else
       print_field "command" "$bin_home/lean-beam-mcp"
     fi
@@ -2047,8 +2047,8 @@ print_manual_mcp_steps() {
     printf '  name = "lean-beam"\n' >&2
     printf '  transport = "stdio"\n' >&2
     printf '  command = ["%s"]\n' "$escaped_vibe_cmd" >&2
-    if [ "$mcp_toolset" = "core" ]; then
-      printf '  args = ["--toolset", "core"]\n' >&2
+    if [ "$mcp_toolset" = "full" ]; then
+      printf '  args = ["--toolset", "full"]\n' >&2
     else
       printf '  args = []\n' >&2
     fi

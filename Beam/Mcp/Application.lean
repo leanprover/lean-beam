@@ -19,7 +19,7 @@ private def readIdentity (installation : Beam.Installation) : IO Beam.Version.Id
   }
 
 /-- Both installation adapters use exact membership lookup and retain the startup generation. -/
-def serverOptions (installation : Beam.Installation) (toolset : Toolset := .full) : Server.Options := Id.run do
+def serverOptions (installation : Beam.Installation) (toolset : Toolset := .core) : Server.Options := Id.run do
   let resolve := fun (context : Beam.Runtime.Admission) (root : System.FilePath) => do
     if ← context.isCancelled then
       return .error <| runtimeSetupError "request was cancelled before runtime lookup"

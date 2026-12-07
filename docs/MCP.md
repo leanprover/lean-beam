@@ -137,13 +137,13 @@ It forwards its arguments. `--max-unfinished-requests N` sets the ordinary execu
 (default 32) described under [Transport Lifetime](#transport-lifetime); `N` must be a decimal integer
 from 1 to 1024, and any other value is rejected at startup, before the server reads stdin.
 This is unrelated to Lean's thread count and to the output byte budgets.
-`--toolset <full|core>` selects the exposed MCP tool profile at startup (default `full`). `core`
-exposes the compact authoring set plus server identity (`beam_version`, `lean_update`, `lean_sync`,
-`lean_refresh`, `lean_run_at`, `lean_goals`, `lean_todo`, `lean_save`, `lean_close_save`,
-`lean_close`, `lean_drop_workspace`) to reduce per-turn schema token overhead in clients that load
-all tool schemas eagerly; tools outside the active toolset (such as `lean_code_action_resolve`,
-`beam_feedback_report`, `beam_stats`, handles, and LSP navigation tools) belong to `full`, and
-calls to them under `core` return JSON-RPC `-32602`.
+`--toolset <core|full>` selects the exposed MCP tool profile at startup (default `core`). `core`
+exposes the compact 11-tool authoring set plus server identity (`beam_version`, `lean_update`,
+`lean_sync`, `lean_refresh`, `lean_run_at`, `lean_goals`, `lean_todo`, `lean_save`,
+`lean_close_save`, `lean_close`, `lean_drop_workspace`) to keep per-turn schema overhead small in
+clients that load all tool schemas eagerly. Pass `--toolset full` to expose all 24 tools (adding
+`lean_code_action_resolve`, `beam_feedback_report`, `beam_stats`, proof handles, and LSP navigation
+tools); calls to tools outside the active toolset return JSON-RPC `-32602`.
 Both standalone and bundled MCP use
 [Beam/Installation/Lookup.lean](../Beam/Installation/Lookup.lean) to select a complete runtime
 from the installation's published component set. A standalone set may contain several targets;
@@ -328,10 +328,13 @@ request dispatcher and runtime teardown boundary.
 
 ## Public Tools
 
-`tools/list` contains:
+Under the default `core` toolset (`--toolset core`), `tools/list` exposes the compact 11-tool
+authoring surface (`beam_version`, `lean_drop_workspace`, `lean_update`, `lean_sync`,
+`lean_refresh`, `lean_run_at`, `lean_goals`, `lean_todo`, `lean_save`, `lean_close_save`, and
+`lean_close`). With `--toolset full`, `tools/list` contains all 24 tools:
 
-- process utilities: `beam_version`, `beam_stats`
-- workspace-bound feedback report: `beam_feedback_report`
+- process utilities: `beam_version`, `beam_stats` (`full` only)
+- workspace-bound feedback report: `beam_feedback_report` (`full` only)
 - cache eviction: `lean_drop_workspace`
 - curated Lean operations projected from `Beam.Lean.Operation`
 
