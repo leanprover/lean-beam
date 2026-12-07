@@ -116,22 +116,45 @@ private def runAtMessageJson (message : Beam.LSP.RunAt.Message)
     [("severity", toJson message.severity), ("text", toJson text)] ++
     (if truncated then [("truncated", toJson true)] else [])
 
+private def runAtMessagePriority (severity : Lean.MessageSeverity) : Nat :=
+  match severity with
+  | .error => 0
+  | .warning => 1
+  | .information => 2
+
 private def boundRunAtMessages
     (messages : Array Beam.LSP.RunAt.Message)
     (maxItemsBytes : Nat := maxRunAtMessagesBytes)
     (maxMessageBytes : Nat := maxRunAtMessageBytes) : Array Json × Nat := Id.run do
-  let rendered := messages.map (runAtMessageJson · maxMessageBytes)
-  if rendered.isEmpty then
+  if messages.isEmpty then
     return (#[], 0)
-  let mut kept : Array Json := #[]
+  let prepared : Array (Nat × Nat × Json × Nat) := Id.run do
+    let mut out := #[]
+    let mut i := 0
+    for msg in messages do
+      let item := runAtMessageJson msg maxMessageBytes
+      out := out.push (i, runAtMessagePriority msg.severity, item, item.compress.utf8ByteSize)
+      i := i + 1
+    return out
+  let mut totalBytes := 2
+  let mut first := true
+  for (_, _, _, itemBytes) in prepared do
+    totalBytes := totalBytes + (if first then 0 else 1) + itemBytes
+    first := false
+  if totalBytes <= maxItemsBytes then
+    return (prepared.map (fun (_, _, item, _) => item), 0)
+  -- Prioritize errors > warnings > info when packing under budget, then restore producer order.
+  let prioritized := prepared.qsort fun (i, pa, _, _) (j, pb, _, _) =>
+    if pa != pb then pa < pb else i < j
+  let mut keptIndexed : Array (Nat × Json) := #[]
   let mut usedBytes := 2
-  for item in rendered do
-    let itemBytes := item.compress.utf8ByteSize
-    let sep := if kept.isEmpty then 0 else 1
+  for (idx, _, item, itemBytes) in prioritized do
+    let sep := if keptIndexed.isEmpty then 0 else 1
     if usedBytes + sep + itemBytes <= maxItemsBytes then
-      kept := kept.push item
+      keptIndexed := keptIndexed.push (idx, item)
       usedBytes := usedBytes + sep + itemBytes
-  return (kept, rendered.size - kept.size)
+  let kept := (keptIndexed.qsort fun (i, _) (j, _) => i < j).map (·.2)
+  return (kept, prepared.size - kept.size)
 
 private def goalHypJson (hyp : Beam.LSP.Lib.GoalHyp) : Json := Json.mkObj <|
   [("names", toJson hyp.names), ("type", toJson hyp.type)] ++
@@ -152,17 +175,27 @@ private def goalJson (goal : Beam.LSP.Lib.Goal) : Json := Json.mkObj <|
 /-- Fit an individually oversized leading goal within `maxGoalBytes` so a non-empty proof state
 never degrades to `goals: []` (which callers interpret as a closed proof). -/
 private def fitOversizedGoal (maxGoalBytes : Nat) (goal : Beam.LSP.Lib.Goal) : Json := Id.run do
-  let targetBudget := min (maxGoalBytes / 2) 4096
-  let (clippedTarget, _) := clipText (max targetBudget 256) goal.target
-  let baseFields :=
-    (match goal.userName? with
+  let clippedName? := goal.userName?.map fun name => (clipText (min 512 (max (maxGoalBytes / 8) 64)) name).1
+  let (clippedPrefix, _) := clipText (min 128 (max (maxGoalBytes / 16) 32)) goal.goalPrefix
+  let headerFields :=
+    (match clippedName? with
     | some name => [("user_name", toJson name)]
     | none => []) ++
     [
-      ("goal_prefix", toJson goal.goalPrefix),
-      ("target", toJson clippedTarget),
+      ("goal_prefix", toJson clippedPrefix),
       ("truncated", toJson true)
     ]
+  -- Measure skeleton with empty target "" (2 quote bytes) and omitted_hyps worst-case count.
+  let emptySkeletonBytes :=
+    (Json.mkObj (headerFields ++ [
+      ("target", toJson ""),
+      ("hyps", Json.arr #[]),
+      ("omitted_hyps", toJson goal.hyps.size)
+    ])).compress.utf8ByteSize
+  let availAfterSkeleton := if maxGoalBytes > emptySkeletonBytes then maxGoalBytes - emptySkeletonBytes + 2 else 2
+  let targetCap := if goal.hyps.isEmpty then availAfterSkeleton else min (availAfterSkeleton / 2) 4096
+  let (clippedTarget, _) := clipText (min availAfterSkeleton (max targetCap 256)) goal.target
+  let baseFields := headerFields ++ [("target", toJson clippedTarget)]
   let skeletonBytes :=
     (Json.mkObj (baseFields ++ [("hyps", Json.arr #[]), ("omitted_hyps", toJson goal.hyps.size)])).compress.utf8ByteSize
   let mut keptHyps : Array Json := #[]
@@ -258,12 +291,14 @@ def projectSymbolList
       usedBytes := usedBytes + sep + itemBytes
     else
       break
+  let mut wasTrimmed := false
   if kept.isEmpty then
     if let some first := items[0]? then
       if let some trimmed := fitOversizedDocumentSymbol (maxBytes - 2) first then
         kept := #[trimmed]
+        wasTrimmed := true
   if kept.size == items.size then
-    return .arr items
+    return if wasTrimmed then .arr kept else .arr items
   let omitted := items.size - kept.size
   return Json.mkObj [
     ("value", Json.arr kept),

@@ -2257,6 +2257,22 @@ private def checkResponsePayloadBounds : IO Unit := do
   require "clipped single goal fits within 16 KiB"
     ((Json.arr clippedGoals).compress.utf8ByteSize <= Beam.Output.maxProofStateBytes)
 
+  -- Even a 17,000-character user_name and huge goal_prefix stay strictly <= 16 KiB.
+  let hugeNameGoalState : Beam.LSP.Lib.ProofState := {
+    goals := #[{
+      userName? := some (String.ofList (List.replicate 17000 'u'))
+      goalPrefix := String.ofList (List.replicate 2000 'p')
+      target := hugeTarget
+      hyps := hugeHyps
+    }]
+  }
+  let hugeNameStateJson := Beam.Output.proofStateJson hugeNameGoalState
+  let hugeNameGoals ← IO.ofExcept <| hugeNameStateJson.getObjValAs? (Array Json) "goals"
+  require "oversized user_name single goal never yields empty goals array" (hugeNameGoals.size == 1)
+  requireJsonBool "oversized user_name goal marks truncated" "truncated" true hugeNameGoals[0]!
+  require "oversized user_name goal fits within 16 KiB"
+    ((Json.arr hugeNameGoals).compress.utf8ByteSize <= Beam.Output.maxProofStateBytes)
+
   -- 2. runAt messages: 2 KiB per-message head+tail clip + 16 KiB array cap + omitted_messages.
   let longMsg := "HEADER:" ++ String.ofList (List.replicate 4000 'm') ++ ":TAIL"
   let manyMessages : Array Beam.LSP.RunAt.Message := (Array.range 20).map fun i => {
@@ -2289,6 +2305,58 @@ private def checkResponsePayloadBounds : IO Unit := do
   let cliRunAt ← requireObjVal "CLI bounded runAt result" "result" cliRunAtEnvelope
   require "CLI and MCP bounded runAt projections match" (cliRunAt == runAtBounded)
 
+  -- 7 large info + 1 large error + 1 short info: error must not be displaced by leading info,
+  -- and original producer order is preserved among retained messages.
+  let mixedMessages : Array Beam.LSP.RunAt.Message :=
+    ((Array.range 7).map fun i => {
+      severity := .information
+      text := s!"info_{i}: {longMsg}"
+    }) ++ #[
+      { severity := .error, text := s!"CRITICAL_ERR: {longMsg}" },
+      { severity := .information, text := "trailing_short_info" }
+    ]
+  let mixedRunAt := Json.mkObj [
+    ("success", toJson false),
+    ("messages", toJson mixedMessages),
+    ("traces", toJson (#[] : Array String))
+  ]
+  let mixedBounded ← expectToolOk "mixed severity runAt response" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .runAt)
+      (Beam.Broker.Response.success mixedRunAt)
+  let mixedKept ← IO.ofExcept <| mixedBounded.getObjValAs? (Array Json) "messages"
+  require "mixed severity runAt fits within 16 KiB"
+    ((Json.arr mixedKept).compress.utf8ByteSize <= Beam.Output.maxRunAtMessagesBytes)
+  require "mixed severity runAt retains the error message even after 7 large infos"
+    (mixedKept.any fun item =>
+      (item.getObjValAs? String "severity").toOption == some "error" &&
+      ((item.getObjValAs? String "text").toOption.getD "").contains "CRITICAL_ERR:")
+  require "mixed severity runAt restores producer order (trailing_short_info stays after error)"
+    ((mixedKept.back?.bind fun item => (item.getObjValAs? String "text").toOption) ==
+      some "trailing_short_info")
+  requireJsonInt "mixed severity runAt reports exact omitted_messages" "omitted_messages"
+    (Int.ofNat (mixedMessages.size - mixedKept.size)) mixedBounded
+
+  -- Multibyte UTF-8 and JSON-escaped characters stay strictly <= 16 KiB and round-trip through orderedJsonCompact.
+  let escapedUnit := "\"\\\n\t⊢é🔥"
+  let multibyteMsgs : Array Beam.LSP.RunAt.Message := (Array.range 12).map fun i => {
+    severity := .error
+    text := s!"utf8_{i}_" ++ String.join (List.replicate 350 escapedUnit) ++ "_END🔥"
+  }
+  let multibyteRunAt ← expectToolOk "multibyte bounded runAt response" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .runAt)
+      (Beam.Broker.Response.success <| Json.mkObj [
+        ("success", toJson false),
+        ("messages", toJson multibyteMsgs),
+        ("traces", toJson (#[] : Array String))
+      ])
+  let multibyteKept ← IO.ofExcept <| multibyteRunAt.getObjValAs? (Array Json) "messages"
+  require "multibyte runAt messages fits within 16 KiB"
+    ((Json.arr multibyteKept).compress.utf8ByteSize <= Beam.Output.maxRunAtMessagesBytes)
+  let orderedMultibyte := Beam.orderedJsonCompact multibyteRunAt
+  let parsedMultibyte ← IO.ofExcept <| Json.parse orderedMultibyte
+  require "multibyte bounded runAt round-trips through orderedJsonCompact"
+    (parsedMultibyte == multibyteRunAt)
+
   -- 3. workspace_symbols: workspace-local prioritization + 50-item / 16 KiB cap.
   let mkSym (name uri : String) : Json := Json.mkObj [
     ("name", toJson name),
@@ -2300,15 +2368,31 @@ private def checkResponsePayloadBounds : IO Unit := do
   let rawWsSyms := Json.arr <|
     ((Array.range 60).map fun i => mkSym s!"Std.sym_{i}" "file:///stdlib/Init.lean") ++
     #[mkSym "Local.a" s!"{rootUri}/Local/A.lean", mkSym "Local.b" s!"{rootUri}/Local/B.lean"] ++
-    #[mkSym "Sibling.c" s!"{rootUri}2/Other.lean"]
+    #[mkSym "Sibling.c" s!"{rootUri}2/Other.lean"] ++
+    #[mkSym "EscapedTraversal.d" s!"{rootUri}/../other/A.lean"]
   let prioritized := Beam.Broker.prioritizeWorkspaceSymbols rootPath rawWsSyms
   let prioArr ← match prioritized with
     | .arr xs => pure xs
     | _ => throw <| IO.userError "prioritizeWorkspaceSymbols must preserve array"
-  require "workspace-local symbols come first without matching sibling prefix"
+  require "workspace-local symbols come first without matching sibling prefix or .. traversal"
     ((prioArr[0]!.getObjValAs? String "name").toOption == some "Local.a" &&
      (prioArr[1]!.getObjValAs? String "name").toOption == some "Local.b" &&
      (prioArr[2]!.getObjValAs? String "name").toOption == some "Std.sym_0")
+  -- Percent-encoded path (%20) under a workspace with spaces is recognized as workspace-local.
+  let spacedRoot := System.FilePath.mk "/my repo"
+  let spacedSyms := Json.arr #[
+    mkSym "External.x" "file:///other/X.lean",
+    mkSym "Escaped.y" "file:///my%20repo/../other/Y.lean",
+    mkSym "SpacedLocal.z" "file:///my%20repo/Sub/Z.lean"
+  ]
+  let spacedPrio := Beam.Broker.prioritizeWorkspaceSymbols spacedRoot spacedSyms
+  let spacedArr ← match spacedPrio with
+    | .arr xs => pure xs
+    | _ => throw <| IO.userError "prioritizeWorkspaceSymbols must preserve array for spaced root"
+  require "percent-encoded workspace URI is prioritized while .. traversal stays external"
+    ((spacedArr[0]!.getObjValAs? String "name").toOption == some "SpacedLocal.z" &&
+     (spacedArr[1]!.getObjValAs? String "name").toOption == some "External.x" &&
+     (spacedArr[2]!.getObjValAs? String "name").toOption == some "Escaped.y")
   let wsResp ← expectToolOk "bounded workspace_symbols" <|
     Beam.Mcp.normalizeBrokerResponse (.leanOperation .workspaceSymbols)
       (Beam.Broker.Response.success prioritized)
@@ -2319,7 +2403,19 @@ private def checkResponsePayloadBounds : IO Unit := do
   require "workspace_symbols keeps prioritized local symbols"
     ((wsKept[0]!.getObjValAs? String "name").toOption == some "Local.a")
   requireJsonInt "workspace_symbols reports exact omitted count" "omitted"
-    (Int.ofNat (63 - wsKept.size)) wsResp
+    (Int.ofNat (64 - wsKept.size)) wsResp
+  -- Byte cap hits before 50 items when individual workspace symbols are large.
+  let largeWsSyms := Json.arr <| (Array.range 30).map fun i =>
+    mkSym s!"LargeSym_{i}_{String.ofList (List.replicate 800 's')}" s!"{rootUri}/Large/{i}.lean"
+  let largeWsResp ← expectToolOk "byte-capped workspace_symbols" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .workspaceSymbols)
+      (Beam.Broker.Response.success largeWsSyms)
+  let largeWsKept ← IO.ofExcept <| largeWsResp.getObjValAs? (Array Json) "value"
+  require "workspace_symbols hits 16 KiB cap before 50-item limit"
+    (largeWsKept.size > 0 && largeWsKept.size < 30 &&
+     (Json.arr largeWsKept).compress.utf8ByteSize <= Beam.Output.maxSymbolListBytes)
+  requireJsonInt "byte-capped workspace_symbols reports exact omitted count" "omitted"
+    (Int.ofNat (30 - largeWsKept.size)) largeWsResp
   let smallWsResp ← expectToolOk "small workspace_symbols" <|
     Beam.Mcp.normalizeBrokerResponse (.leanOperation .workspaceSymbols)
       (Beam.Broker.Response.success <| Json.arr #[mkSym "Local.a" s!"{rootUri}/Local/A.lean"])
@@ -2344,6 +2440,16 @@ private def checkResponsePayloadBounds : IO Unit := do
   requireJsonInt "document_symbols reports omitted trailing top-level symbols" "omitted" 1 docResp
   require "bounded document_symbols value fits within 16 KiB"
     ((Json.arr docKept).compress.utf8ByteSize <= Beam.Output.maxSymbolListBytes)
+  -- Singleton oversized DocumentSymbol must still return the trimmed symbol (<= 16 KiB, truncated=true, no omitted).
+  let singletonDocResp ← expectToolOk "singleton oversized document_symbols" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .documentSymbols)
+      (Beam.Broker.Response.success <| Json.arr #[bigNamespace])
+  let singletonDocKept ← IO.ofExcept <| singletonDocResp.getObjValAs? (Array Json) "value"
+  require "singleton oversized document_symbols keeps trimmed symbol" (singletonDocKept.size == 1)
+  requireJsonBool "singleton oversized document_symbols marks truncated" "truncated" true singletonDocKept[0]!
+  requireFieldAbsent "singleton oversized document_symbols has no omitted top-level count" "omitted" singletonDocResp
+  require "singleton oversized document_symbols fits within 16 KiB"
+    ((Json.arr singletonDocKept).compress.utf8ByteSize <= Beam.Output.maxSymbolListBytes)
 
 def main : IO Unit := do
   checkToolNames

@@ -3432,13 +3432,14 @@ def run_output_limit_isolation(repo_root, fixture_root, timeout):
                     "path": "McpConcurrency.lean", "workspace": workspace_descriptor(peer),
                 },
             }))["structuredContent"]
-            # The MCP tool result carries both text content and structured content, so this
-            # 5 MiB value exceeds the 8 MiB encoded-response limit without costly list printing.
+            # The MCP tool result carries both text content and structured content, so a
+            # 5 MiB tactic trace exceeds the 8 MiB encoded-response transport limit even
+            # with per-message/proof_state response bounds in place.
             large = client.send_request("tools/call", with_modern_metadata({
                 "name": "lean_run_at", "arguments": {
                     "path": "McpConcurrency.lean", "version": update["version"],
-                    "line": 2, "character": 0,
-                    "text": "#eval String.ofList (List.replicate (5 * 1024 * 1024) 'x')",
+                    "line": 41, "character": 2,
+                    "text": "run_tac Lean.addTrace `debug (String.ofList (List.replicate (5 * 1024 * 1024) 'x'))",
                 },
             }), request_id="oversized-result")
             other = client.send_request("tools/call", with_modern_metadata({

@@ -287,18 +287,43 @@ def mkSyncFileResult
     readiness := syncResultReadiness readiness
   }
 
+private def normalizeLexicalPath (path : System.FilePath) : System.FilePath :=
+  let normalized := path.normalize
+  let components := normalized.components
+  match components with
+  | [] => normalized
+  | head :: tail =>
+      let isRootHead := head == "/" || head.endsWith ":" || head.endsWith "\\" || head.endsWith "/"
+      let initStack : List String := if isRootHead then [head] else []
+      let rest := if isRootHead then tail else components
+      let stack := rest.foldl (init := initStack) fun acc seg =>
+        if seg == "." || seg.isEmpty then
+          acc
+        else if seg == ".." then
+          if isRootHead then
+            if acc.length > 1 then acc.dropLast else acc
+          else
+            match acc.getLast? with
+            | some last => if last != ".." then acc.dropLast else acc ++ [seg]
+            | none => acc ++ [seg]
+        else
+          acc ++ [seg]
+      System.mkFilePath stack
+
 /-- Stably partition workspace-local LSP `SymbolInformation` entries before external/library entries
 so downstream response bounds preserve project declarations ahead of imported stdlib matches. -/
 def prioritizeWorkspaceSymbols (root : System.FilePath) (result : Json) : Json :=
   match result with
   | .arr items =>
-      let rootUri := System.Uri.pathToUri root
-      let rootPrefix := if rootUri.endsWith "/" then rootUri else rootUri ++ "/"
+      let normRoot := normalizeLexicalPath root
       let isLocal (item : Json) : Bool :=
         match item.getObjVal? "location" with
         | .ok loc =>
             match loc.getObjValAs? String "uri" with
-            | .ok uri => uri == rootUri || uri.startsWith rootPrefix
+            | .ok uri =>
+                match System.Uri.fileUriToPath? uri with
+                | some path => Beam.isCanonicalPathWithinRoot normRoot (normalizeLexicalPath path)
+                | none => false
             | .error _ => false
         | .error _ => false
       let (localItems, otherItems) := items.foldl (init := (#[], #[])) fun (loc, oth) item =>

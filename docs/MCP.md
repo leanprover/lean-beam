@@ -950,7 +950,8 @@ Other high-fanout public result arrays share the same 16 KiB compact JSON budget
   a non-empty proof state never degrades to `goals: []`.
 - `messages` on `lean_run_at` / `lean_run_at_handle` / `lean_run_with` / `lean_run_with_linear`
   caps each message `text` at 2 KiB (70/30 head+tail truncation, setting `truncated: true`) and the
-  `messages` array at 16 KiB, reporting `omitted_messages` when trailing messages are dropped.
+  `messages` array at 16 KiB, prioritizing errors > warnings > info while preserving original order
+  and reporting `omitted_messages` when messages are dropped.
 - `lean_workspace_symbols` prioritizes symbols under the workspace root URI ahead of imported
   library symbols, caps `value` at 50 items and 16 KiB, and reports `omitted` when truncated.
 - `lean_document_symbols` caps `value` at 16 KiB (trimming an oversized top-level symbol's
