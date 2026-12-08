@@ -2328,15 +2328,13 @@ private def checkResponsePayloadBounds : IO Unit := do
       (Beam.Broker.Response.success mixedRunAt)
   let mixedKept ← IO.ofExcept <| mixedBounded.getObjValAs? (Array Json) "messages"
   let mixedSeverities := mixedKept.filterMap fun item => (item.getObjValAs? String "severity").toOption
+  let mixedIds := mixedKept.filterMap fun item =>
+    (item.getObjValAs? String "text").toOption.map fun t => (t.splitOn ":").head!
   require "mixed severity runAt fits within 16 KiB"
     ((Json.arr mixedKept).compress.utf8ByteSize <= Beam.Output.maxRunAtMessagesBytes)
-  require "mixed severity runAt retains error and warning ahead of excess infos"
-    (mixedKept.any (fun item => ((item.getObjValAs? String "text").toOption.getD "").contains "CRITICAL_ERR:") &&
-     mixedKept.any (fun item => ((item.getObjValAs? String "text").toOption.getD "").contains "IMPORTANT_WARN:"))
-  require "mixed severity runAt restores original producer order (info before warning before error before trailing info)"
+  require "mixed severity runAt restores exact producer order and message identities"
     (mixedSeverities == #["information", "information", "information", "information", "information", "warning", "error", "information"] &&
-     (mixedKept.back?.bind fun item => (item.getObjValAs? String "text").toOption) ==
-      some "trailing_short_info")
+     mixedIds == #["info_0", "info_1", "info_2", "info_3", "info_4", "IMPORTANT_WARN", "CRITICAL_ERR", "trailing_short_info"])
   requireJsonInt "mixed severity runAt reports exact omitted_messages" "omitted_messages"
     (Int.ofNat (mixedMessages.size - mixedKept.size)) mixedBounded
 
