@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+
+# Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+# Released under Apache 2.0 license as described in the file LICENSE.
+
+"""Exercise worktree lifecycle, lane checkpoints, and shared Lake cache in disposable Git repos."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+REPO = Path(__file__).resolve().parents[1]
+HELPER = REPO / "scripts/worktree-state.py"
+CACHE = REPO / "scripts/with-beam-lake-cache"
+
+
+class WorktreeLifecycle(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="beam-worktree-state-")
+        self.addCleanup(self.temp.cleanup)
+        self.repo = Path(self.temp.name) / "repo with spaces"
+        self.repo.mkdir()
+        self.root = self.repo / ".worktrees"
+        self.legacy_root = self.repo / ".codex-worktrees/lean-beam"
+        self.git("init", "-q", "-b", "main")
+        (self.repo / ".gitignore").write_text(".lake/\n.beam/\n.worktrees/\n.codex-worktrees/\n")
+        (self.repo / "tracked.txt").write_text("original\n")
+        (self.repo / "lean-toolchain").write_text("leanprover/lean4:v4.36.0\n")
+        (self.repo / "scripts").mkdir()
+        shutil.copyfile(CACHE, self.repo / "scripts/with-beam-lake-cache")
+        for name in ["task-harness.sh", "worktree-state.py"]:
+            destination = self.repo / "scripts" / name
+            shutil.copyfile(REPO / "scripts" / name, destination)
+            destination.chmod(0o755)
+        self.git("add", ".")
+        self.git("commit", "-qm", "fixture")
+        self.target = self.root / "task"
+        self.git("worktree", "add", "-q", "-b", "task/task", str(self.target), "HEAD")
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+             "-c", "commit.gpgsign=false", "-c", "user.name=Fixture",
+             "-c", "user.email=fixture@example.invalid", *args], cwd=self.repo)
+
+    def tool(self, *args, extra_roots=(), success=True):
+        cmd = [sys.executable, str(HELPER), "--repo-root", str(self.repo),
+               "--worktree-root", str(self.root)]
+        for extra in extra_roots:
+            cmd.extend(["--extra-root", str(extra)])
+        cmd.extend(args)
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if success:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        else:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertTrue(self.target.exists())
+        return result
+
+    def release(self):
+        self.tool("claim", "task", "lane-a")
+        self.tool("release", "task", "lane-a")
+
+    def test_unclaimed_status_does_not_create_registry_or_claim_retirement(self):
+        value = json.loads(self.tool("status", "--json").stdout)
+        self.assertEqual(value["worktrees"][0]["state"], "unclaimed")
+        self.assertFalse((self.root / "_meta").exists())
+        self.tool("retire", "task", "--apply", success=False)
+
+    def test_harness_from_task_uses_shared_root_and_auto_claims_with_client_metadata(self):
+        env = dict(os.environ, BEAM_TASK_OWNER="coord", BEAM_TASK_CLIENT="agy",
+                   BEAM_TASK_SESSION="sess-123")
+        env.pop("BEAM_TASK_WORKTREE_ROOT", None)
+        command = ["bash", str(self.target / "scripts/task-harness.sh")]
+        result = subprocess.run(command + ["start", "claimed", "main"],
+                                cwd=self.target, env=env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((self.target / ".worktrees").exists())
+        state = json.loads((self.root / "_meta/claimed.json").read_text())
+        self.assertEqual(state["owner"], "coord")
+        self.assertEqual(state["client"], "agy")
+        self.assertEqual(state["session_id"], "sess-123")
+        # Conflicting owner cannot resume-claim the same worktree.
+        env["BEAM_TASK_OWNER"] = "other-lane"
+        conflict = subprocess.run(command + ["start", "--resume", "claimed"],
+                                  cwd=self.target, env=env, capture_output=True, text=True)
+        self.assertNotEqual(conflict.returncode, 0)
+        state_after = json.loads((self.root / "_meta/claimed.json").read_text())
+        self.assertEqual(state_after["owner"], "coord")
+
+    def test_claim_is_exclusive_and_release_checks_owner(self):
+        self.tool("claim", "task", "lane-a")
+        self.tool("claim", "task", "lane-b", success=False)
+        self.tool("release", "task", "lane-b", success=False)
+
+    def test_checkpoint_and_board_round_trip_and_clear_blocked(self):
+        self.tool("claim", "task", "lane-a", "--client", "agy", "--session", "conv-42",
+                  "--pr", "460", "--summary", "default core toolset",
+                  "--next", "mark ready for review", "--blocked", "waiting on icon")
+        board = json.loads(self.tool("board", "--json").stdout)
+        self.assertEqual(board["schema_version"], 1)
+        row = board["worktrees"][0]
+        self.assertEqual(row["owner"], "lane-a")
+        self.assertEqual(row["client"], "agy")
+        self.assertEqual(row["session_id"], "conv-42")
+        self.assertEqual(row["pr"], "460")
+        self.assertEqual(row["summary"], "default core toolset")
+        self.assertEqual(row["next_step"], "mark ready for review")
+        self.assertEqual(row["blocked_on"], "waiting on icon")
+        text_board = self.tool("board").stdout
+        self.assertIn("#460", text_board)
+        self.assertIn("blocked=waiting on icon", text_board)
+        # Clear blocker and update next_step via checkpoint.
+        self.tool("checkpoint", "task", "--clear-blocked", "--next", "merge after review")
+        board2 = json.loads(self.tool("board", "--json").stdout)
+        self.assertIsNone(board2["worktrees"][0]["blocked_on"])
+        self.assertEqual(board2["worktrees"][0]["next_step"], "merge after review")
+        # Conflicting owner on checkpoint is rejected.
+        self.tool("checkpoint", "task", "--owner", "lane-b", "--summary", "hijack", success=False)
+        # Checkpoint without any metadata flag fails.
+        self.tool("checkpoint", "task", success=False)
+
+    def test_extra_root_discovery_and_ambiguous_name_rejection(self):
+        legacy = self.legacy_root / "legacy-task"
+        self.git("worktree", "add", "-q", "-b", "codex/legacy-task", str(legacy), "HEAD")
+        self.tool("checkpoint", "legacy-task", "--owner", "coord", "--pr", "408",
+                  "--blocked", "square icon", extra_roots=(self.legacy_root,))
+        self.assertTrue((self.legacy_root / "_meta/legacy-task.json").exists())
+        board = json.loads(self.tool("board", "--json", extra_roots=(self.legacy_root,)).stdout)
+        names = [row["name"] for row in board["worktrees"]]
+        self.assertEqual(names[0], "legacy-task")
+        self.assertIn("task", names)
+        # Duplicate task name across primary and legacy roots must fail loudly.
+        dup = self.legacy_root / "task"
+        self.git("worktree", "add", "-q", "-b", "codex/task-dup", str(dup), "HEAD")
+        err = self.tool("claim", "task", "lane-a", extra_roots=(self.legacy_root,), success=False)
+        self.assertIn("ambiguous task name", err.stderr)
+
+    def test_plan_is_read_only_and_apply_preserves_branch_and_generated_outputs_policy(self):
+        product = self.target / ".lake/build/product"
+        product.parent.mkdir(parents=True)
+        product.write_bytes(b"generated")
+        self.release()
+        before = self.git("rev-parse", "task/task")
+        plan = json.loads(self.tool("retire", "task").stdout)
+        self.assertFalse(plan["apply"])
+        self.assertTrue(product.exists())
+        self.tool("retire", "task", "--apply")
+        self.assertFalse(self.target.exists())
+        self.assertEqual(self.git("rev-parse", "task/task"), before)
+        state = json.loads((self.root / "_meta/task.json").read_text())
+        self.assertEqual(state["state"], "retired")
+
+    def test_tracked_and_untracked_work_survive_rejected_retirement(self):
+        self.release()
+        (self.target / "tracked.txt").write_text("new source")
+        self.tool("retire", "task", "--apply", success=False)
+        self.assertEqual((self.target / "tracked.txt").read_text(), "new source")
+        self.git("-C", str(self.target), "restore", "tracked.txt")
+        (self.target / "notes.txt").write_text("untracked evidence")
+        self.tool("retire", "task", "--apply", success=False)
+        self.assertEqual((self.target / "notes.txt").read_text(), "untracked evidence")
+
+    def test_ignored_evidence_is_not_mistaken_for_disposable_builds(self):
+        self.tool("claim", "task", "lane-a")
+        evidence = self.target / ".beam/validation/raw.json"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text('{"irreproducible": true}')
+        self.tool("release", "task", "lane-a", success=False)
+        self.assertTrue(evidence.exists())
+
+    def test_new_head_requires_new_owner_release(self):
+        self.release()
+        (self.target / "tracked.txt").write_text("new commit")
+        self.git("-C", str(self.target), "add", "tracked.txt")
+        self.git("-C", str(self.target), "commit", "-qm", "later source")
+        self.tool("retire", "task", "--apply", success=False)
+        self.assertEqual((self.target / "tracked.txt").read_text(), "new commit")
+
+    @unittest.skipUnless(Path("/proc").exists(), "Linux process-reference check")
+    def test_live_cwd_blocks_retirement(self):
+        self.release()
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)"], cwd=self.target)
+        try:
+            result = self.tool("retire", "task", "--apply", success=False)
+            self.assertIn("referenced", result.stderr)
+        finally:
+            child.terminate()
+            child.wait(timeout=5)
+
+    @unittest.skipUnless(Path("/proc").exists(), "Linux process-reference check")
+    def test_running_script_argument_blocks_retirement_from_another_directory(self):
+        self.release()
+        child = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(60)", str(self.target / "script.py")],
+            cwd=self.repo)
+        try:
+            result = self.tool("retire", "task", "--apply", success=False)
+            self.assertIn("argv", result.stderr)
+        finally:
+            child.terminate()
+            child.wait(timeout=5)
+
+    @unittest.skipIf(os.name == "nt", "symlink creation requires local Windows privileges")
+    def test_borrowing_symlink_blocks_retirement(self):
+        self.release()
+        borrow = self.repo / "borrowed-artifacts"
+        borrow.symlink_to(self.target / ".lake/build", target_is_directory=True)
+        result = self.tool("retire", "task", "--apply", success=False)
+        self.assertIn("referenced", result.stderr)
+        self.assertTrue(borrow.is_symlink())
+
+    def test_detached_source_requires_retention_branch(self):
+        self.git("-C", str(self.target), "checkout", "--detach", "-q")
+        self.tool("claim", "task", "lane-a")
+        self.tool("release", "task", "lane-a", success=False)
+
+    def cache(self, path, *args, **overrides):
+        env = dict(os.environ)
+        for name in ["LAKE_CACHE_DIR", "LAKE_ARTIFACT_CACHE", "LAKE_RESTORE_ARTIFACTS",
+                     "BEAM_LAKE_CACHE_ROOT"]:
+            env.pop(name, None)
+        env.update(overrides)
+        return subprocess.check_output(
+            [sys.executable, str(path / "scripts/with-beam-lake-cache"), *args],
+            cwd=path, env=env, text=True)
+
+    def test_cache_shared_across_worktrees_without_changing_restore_policy(self):
+        left = self.cache(self.repo, "--print-config")
+        right = self.cache(self.target, "--print-config")
+        self.assertEqual(left, right)
+        self.assertIn("LAKE_RESTORE_ARTIFACTS=package-default", left)
+        self.assertFalse((self.root / "_lake-artifact-cache").exists())
+        output = self.cache(self.target, sys.executable, "-c",
+                            "import os; print(os.environ['LAKE_CACHE_DIR'])")
+        self.assertTrue(Path(output.strip()).is_dir())
+
+    def test_cache_separates_toolchain_selectors_and_preserves_overrides(self):
+        before = self.cache(self.target, "--print-config")
+        (self.target / "lean-toolchain").write_text("different:toolchain\n")
+        self.assertNotEqual(before, self.cache(self.target, "--print-config"))
+        result = self.cache(self.target, "--print-config", LAKE_CACHE_DIR="explicit path",
+                            LAKE_ARTIFACT_CACHE="false", LAKE_RESTORE_ARTIFACTS="false")
+        self.assertIn("LAKE_CACHE_DIR=explicit path", result)
+        self.assertIn("LAKE_ARTIFACT_CACHE=false", result)
+        self.assertIn("LAKE_RESTORE_ARTIFACTS=false", result)
+
+
+if __name__ == "__main__":
+    unittest.main()

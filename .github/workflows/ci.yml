@@ -249,6 +249,11 @@ jobs:
       - name: Shell Lint
         run: bash scripts/lint-shell.sh
 
+      - name: Task Harness Test
+        run: |
+          bash tests/test-task-harness.sh
+          python3 tests/test-worktree-state.py
+
   lsp:
     name: lsp (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

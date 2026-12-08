@@ -122,19 +122,31 @@ The repo includes:
 - `lake exe beam-daemon`
 - `lake exe beam-daemon-smoke-test`
 - [scripts/lean-beam](scripts/lean-beam)
-- [scripts/codex-harness.sh](scripts/codex-harness.sh)
-- [scripts/codex-session-start.sh](scripts/codex-session-start.sh)
+- [scripts/task-harness.sh](scripts/task-harness.sh)
+- [scripts/worktree-state.py](scripts/worktree-state.py)
+- [scripts/with-beam-lake-cache](scripts/with-beam-lake-cache)
 - [scripts/validate-defensive.sh](scripts/validate-defensive.sh)
 
-The Codex harness scripts are maintainer workflow helpers for this repository. They are not part of
-the public `lean-beam` API or the installed skill surface.
+The task harness and cache scripts are maintainer workflow helpers for this repository. They are
+not part of the public `lean-beam` API or the installed skill surface.
 
 When working locally:
 
-- start new Codex tasks from `./scripts/codex-harness.sh session start <task-id>` so the task runs
-  in a dedicated git worktree instead of the primary checkout
-- let the harness keep its default persistent worktree root under
-  `<repo>/.codex-worktrees/lean-beam`; do not place long-lived task worktrees under `/tmp`
+- start new tasks from `./scripts/task-harness.sh start <task-id>` (or `start --resume <task-id>`
+  for an existing task, or `adopt <task-id>` in a tool-created detached worktree) so work runs in a
+  dedicated git worktree instead of the primary checkout
+- let the harness keep its default persistent worktree root under `<repo>/.worktrees` (and inspect
+  existing legacy `.codex-worktrees/lean-beam` worktrees via `status`/`board`); do not place
+  long-lived task worktrees under `/tmp`
+- set `BEAM_TASK_OWNER` (and optionally `BEAM_TASK_CLIENT`, `BEAM_TASK_SESSION`) when starting a
+  task, or record lane ownership and handoff state with `claim` / `checkpoint` so `./scripts/task-harness.sh board`
+  can recover active lanes cleanly after pauses or reboots
+- inspect `./scripts/task-harness.sh status` before starting a large build, and run ordinary local
+  Lake builds through `scripts/with-beam-lake-cache COMMAND [ARG...]` so same-toolchain worktrees
+  share the repository's artifact cache without changing artifact restore policy
+- for a clean, settled task, use `release <task-id> <owner>`, preview `retire <task-id>`, then add
+  `--apply`; retirement preserves the branch and refuses dirty/untracked work, unknown ignored
+  evidence, live process users, and inbound symlinks
 - keep destructive shell cleanup scoped to owned temp/worktree paths; do not use broad `rm` or
   `rm -rf` against repo-local `.beam`, install caches, or user homes as part of normal workflows
 - for LSP request / handle / scenario changes, run `bash tests/test-lsp.sh`
