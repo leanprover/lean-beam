@@ -266,6 +266,9 @@ start_task() {
   if [[ "${resume}" == "1" && -n "${base_ref}" ]]; then
     die "--resume reuses an existing task; it cannot be combined with a base-ref"
   fi
+  if [[ "${WORKTREE_ROOT_EXPLICIT}" == "0" && -e "${LEGACY_WORKTREE_ROOT}/${slug}" ]]; then
+    die "legacy worktree already exists at ${LEGACY_WORKTREE_ROOT}/${slug}; choose another task id or retire the legacy worktree first"
+  fi
 
   if [[ -e "${path}" ]]; then
     ensure_task_worktree "${path}" "${branch}"
@@ -335,6 +338,9 @@ drop_task() {
   [[ -d "${path}" ]] || die \
     "unknown worktree path: ${path}; if its directory was deleted by hand, run git worktree prune"
   ensure_task_worktree "${path}" "${branch}"
+  # Refuse removing actively claimed lanes, unknown ignored evidence, live process borrowers,
+  # or inbound symlinks before calling git worktree remove.
+  lifecycle check-drop "${slug}"
   # Git refuses uncommitted or untracked changes. Keeping the branch also preserves commits
   # made after our identity check; there is no separate branch-deletion decision to race.
   git -C "${REPO_ROOT}" worktree remove "${path}" >/dev/null || die \

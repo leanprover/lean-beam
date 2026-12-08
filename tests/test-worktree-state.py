@@ -136,11 +136,55 @@ class WorktreeLifecycle(unittest.TestCase):
         names = [row["name"] for row in board["worktrees"]]
         self.assertEqual(names[0], "legacy-task")
         self.assertIn("task", names)
+        # Starting a new task with the same name as a legacy worktree must be refused.
+        env = dict(os.environ)
+        env.pop("BEAM_TASK_WORKTREE_ROOT", None)
+        dup_start = subprocess.run(
+            ["bash", str(self.repo / "scripts/task-harness.sh"), "start", "legacy-task", "main"],
+            cwd=self.repo, env=env, capture_output=True, text=True)
+        self.assertNotEqual(dup_start.returncode, 0)
+        self.assertIn("legacy worktree already exists", dup_start.stderr)
         # Duplicate task name across primary and legacy roots must fail loudly.
         dup = self.legacy_root / "task"
         self.git("worktree", "add", "-q", "-b", "codex/task-dup", str(dup), "HEAD")
         err = self.tool("claim", "task", "lane-a", extra_roots=(self.legacy_root,), success=False)
         self.assertIn("ambiguous task name", err.stderr)
+
+    def test_stale_lock_file_does_not_wedge_lane_and_board_survives_missing_dir(self):
+        meta_dir = self.root / "_meta"
+        meta_dir.mkdir(parents=True, exist_ok=True)
+        # Simulate a leftover lock file after a process crash; flock must still succeed.
+        (meta_dir / "task.lock").write_text("stale")
+        self.tool("claim", "task", "lane-a")
+        # Create a second worktree, delete its directory by hand, and verify board still works.
+        missing = self.root / "gone"
+        self.git("worktree", "add", "-q", "-b", "task/gone", str(missing), "HEAD")
+        shutil.rmtree(missing)
+        board = json.loads(self.tool("board", "--json").stdout)
+        by_name = {row["name"]: row for row in board["worktrees"]}
+        self.assertTrue(by_name["gone"]["missing"])
+        self.assertIn("git worktree prune", by_name["gone"]["error"])
+        self.assertEqual(by_name["task"]["owner"], "lane-a")
+        # Symlinked metadata file is reported as a row error and refused by writers.
+        if os.name != "nt":
+            outside = Path(self.temp.name) / "outside.json"
+            outside.write_text('{"owner": "spoofed"}')
+            (meta_dir / "gone.json").symlink_to(outside)
+            board2 = json.loads(self.tool("board", "--json").stdout)
+            by_name2 = {row["name"]: row for row in board2["worktrees"]}
+            self.assertIn("symlinked ownership metadata", by_name2["gone"]["error"])
+
+    def test_check_drop_blocks_claimed_lane_and_ignored_evidence(self):
+        self.tool("claim", "task", "lane-a")
+        err = self.tool("check-drop", "task", success=False)
+        self.assertIn("actively claimed", err.stderr)
+        self.tool("release", "task", "lane-a")
+        evidence = self.target / ".beam/result.json"
+        evidence.parent.mkdir(parents=True)
+        evidence.write_text('{"keep": true}')
+        err2 = self.tool("check-drop", "task", success=False)
+        self.assertIn("archive ignored source/evidence", err2.stderr)
+        self.assertTrue(evidence.exists())
 
     def test_plan_is_read_only_and_apply_preserves_branch_and_generated_outputs_policy(self):
         product = self.target / ".lake/build/product"

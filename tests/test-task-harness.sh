@@ -229,11 +229,11 @@ expect_same_commit "late work retained" refs/heads/task/race "$(cat "$tmp_root/l
 expect_harness_fails_with drop-force "usage: ./scripts/task-harness.sh drop <task-id>" drop --force fresh
 assert_file "$default_root/fresh/README"
 printf 'uncommitted\n' >> "$default_root/explicit-base/README"
-expect_harness_fails_with drop-dirty "contains modified or untracked files" drop explicit-base
+expect_harness_fails_with drop-dirty "dirty worktree" drop explicit-base
 assert_file "$default_root/explicit-base/README"
 expect_branch task/explicit-base
 printf 'untracked\n' > "$default_root/fresh/untracked"
-expect_harness_fails_with drop-untracked "contains modified or untracked files" drop fresh
+expect_harness_fails_with drop-untracked "dirty worktree" drop fresh
 assert_file "$default_root/fresh/untracked"
 expect_branch task/fresh
 
@@ -352,7 +352,7 @@ commit_in "$default_root/bold-oak-a3f2" "hook task work"
 printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s"}\n' "$default_root/bold-oak-a3f2" > "$tmp_root/remove.json"
 printf 'uncommitted\n' >> "$default_root/bold-oak-a3f2/README"
 HARNESS_STDIN="$tmp_root/remove.json" expect_harness_fails_with hook-remove-dirty \
-  "contains modified or untracked files" hook claude-worktree-remove
+  "dirty worktree" hook claude-worktree-remove
 assert_file "$default_root/bold-oak-a3f2/README"
 printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s"}\n' "$external" > "$tmp_root/remove-external.json"
 HARNESS_STDIN="$tmp_root/remove-external.json" expect_harness_fails_with hook-remove-external \
@@ -390,6 +390,8 @@ expect_stdout_path override "$override_root/override-task"
 # Lifecycle commands work end-to-end through task-harness.sh, including lane checkpoints and board.
 expect_harness_ok claim-nested claim nested coord --client agy --session s1 --pr 460 --summary "harness lane" --next "run CI"
 expect_harness_ok checkpoint-nested checkpoint nested --blocked "waiting on review"
+expect_harness_fails_with drop-claimed "actively claimed" drop nested
+assert_file "$default_root/nested/README"
 expect_harness_ok board-json board --json
 assert_contains_literal "$tmp_root/board-json.out" '"session_id": "s1"'
 assert_contains_literal "$tmp_root/board-json.out" '"blocked_on": "waiting on review"'
@@ -397,6 +399,18 @@ expect_harness_ok release-nested release nested coord
 expect_harness_ok retire-nested retire nested --apply
 assert_not_exists "$default_root/nested"
 expect_branch task/nested
+
+# WorktreeRemove hook refuses unknown ignored evidence just like retire.
+mkdir -p "$default_root/bold-oak-a3f2/.beam"
+printf '{"keep":true}\n' > "$default_root/bold-oak-a3f2/.beam/result.json"
+printf '/.beam/\n' >> "$repo/.gitignore"
+git -C "$repo" commit --quiet -am "ignore .beam"
+printf '/.beam/\n' >> "$default_root/bold-oak-a3f2/.gitignore"
+git -C "$default_root/bold-oak-a3f2" commit --quiet -am "ignore .beam in task"
+HARNESS_STDIN="$tmp_root/remove.json" expect_harness_fails_with hook-remove-ignored \
+  "archive ignored source/evidence" hook claude-worktree-remove
+assert_file "$default_root/bold-oak-a3f2/.beam/result.json"
+rm -rf -- "$default_root/bold-oak-a3f2/.beam"
 
 # Unsafe worktree roots are rejected.
 BEAM_TASK_WORKTREE_ROOT="/" expect_harness_fails_with unsafe-root \

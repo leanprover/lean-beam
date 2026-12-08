@@ -11,9 +11,15 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
+
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
 
 
 def git(repo, *args):
@@ -35,6 +41,17 @@ def worktrees(repo):
         if "worktree" in fields:
             result.append(fields)
     return result
+
+
+def live_worktree_state(repo, path):
+    """Read current HEAD and branch directly from the worktree checkout."""
+    head = git(repo, "-C", str(path), "rev-parse", "HEAD").decode().strip()
+    branch_proc = subprocess.run(
+        ["git", "-c", "gc.auto=0", "-c", "maintenance.auto=false",
+         "-C", str(path), "symbolic-ref", "--quiet", "HEAD"],
+        capture_output=True, text=True)
+    branch = branch_proc.stdout.strip() if branch_proc.returncode == 0 else None
+    return head, branch
 
 
 def allocated(path):
@@ -74,48 +91,91 @@ def unknown_ignored(repo, path):
             and not name.startswith(GENERATED_PREFIXES)]
 
 
+def darwin_process_references(path):
+    """Check cwd, mapped binaries, and argv on macOS using lsof and ps."""
+    lsof = shutil.which("lsof")
+    ps = shutil.which("ps")
+    if not lsof or not ps:
+        return [], "unavailable"
+    hits = []
+    try:
+        lsof_proc = subprocess.run(
+            [lsof, "-nP", "-d", "cwd,txt", "-F", "pn"],
+            capture_output=True, text=True, check=False)
+        current_pid = None
+        for line in lsof_proc.stdout.splitlines():
+            if line.startswith("p"):
+                current_pid = line[1:]
+            elif line.startswith("n") and current_pid:
+                candidate = line[1:]
+                if candidate.startswith("/"):
+                    try:
+                        if Path(candidate).resolve().is_relative_to(path):
+                            hits.append(f"pid {current_pid} lsof")
+                    except (OSError, ValueError):
+                        pass
+        ps_proc = subprocess.run(
+            [ps, "-axo", "pid=,command="],
+            capture_output=True, text=True, check=True)
+        path_str = str(path)
+        for line in ps_proc.stdout.splitlines():
+            parts = line.strip().split(None, 1)
+            if len(parts) != 2:
+                continue
+            pid, cmdline = parts
+            for token in cmdline.split():
+                if token == path_str or token.startswith(path_str + "/"):
+                    hits.append(f"pid {pid} argv")
+                    break
+    except OSError:
+        return [], "unavailable"
+    return sorted(set(hits)), "macOS lsof(cwd,txt) and ps(argv)"
+
+
 def process_references(path):
     """Best effort: owner release must also settle inaccessible borrowers."""
     proc = Path("/proc")
-    if not proc.is_dir():
-        return [], "unavailable"
-    hits = []
-    unreadable = 0
-    for process in proc.iterdir():
-        if not process.name.isdigit():
-            continue
-        for item in [process / "cwd", process / "exe"]:
-            try:
-                if Path(os.readlink(item)).is_relative_to(path):
-                    hits.append(f"pid {process.name} {item.name}")
-            except (OSError, ValueError):
-                pass
-        try:
-            for item in (process / "fd").iterdir():
+    if proc.is_dir():
+        hits = []
+        unreadable = 0
+        for process in proc.iterdir():
+            if not process.name.isdigit():
+                continue
+            for item in [process / "cwd", process / "exe"]:
                 try:
                     if Path(os.readlink(item)).is_relative_to(path):
-                        hits.append(f"pid {process.name} fd")
+                        hits.append(f"pid {process.name} {item.name}")
                 except (OSError, ValueError):
                     pass
-        except OSError:
-            unreadable += 1
-        try:
-            for line in (process / "maps").read_text().splitlines():
-                fields = line.split(maxsplit=5)
-                if len(fields) == 6 and fields[5].startswith("/"):
-                    mapped = Path(fields[5].removesuffix(" (deleted)"))
-                    if mapped.is_relative_to(path):
-                        hits.append(f"pid {process.name} maps")
-        except OSError:
-            unreadable += 1
-        try:
-            for value in (process / "cmdline").read_bytes().split(b"\0"):
-                argument = os.fsdecode(value)
-                if argument.startswith("/") and Path(argument).is_relative_to(path):
-                    hits.append(f"pid {process.name} argv")
-        except OSError:
-            unreadable += 1
-    return sorted(set(hits)), f"accessible /proc surfaces; {unreadable} unavailable reads"
+            try:
+                for item in (process / "fd").iterdir():
+                    try:
+                        if Path(os.readlink(item)).is_relative_to(path):
+                            hits.append(f"pid {process.name} fd")
+                    except (OSError, ValueError):
+                        pass
+            except OSError:
+                unreadable += 1
+            try:
+                for line in (process / "maps").read_text().splitlines():
+                    fields = line.split(maxsplit=5)
+                    if len(fields) == 6 and fields[5].startswith("/"):
+                        mapped = Path(fields[5].removesuffix(" (deleted)"))
+                        if mapped.is_relative_to(path):
+                            hits.append(f"pid {process.name} maps")
+            except OSError:
+                unreadable += 1
+            try:
+                for value in (process / "cmdline").read_bytes().split(b"\0"):
+                    argument = os.fsdecode(value)
+                    if argument.startswith("/") and Path(argument).is_relative_to(path):
+                        hits.append(f"pid {process.name} argv")
+            except OSError:
+                unreadable += 1
+        return sorted(set(hits)), f"accessible /proc surfaces; {unreadable} unavailable reads"
+    if sys.platform == "darwin":
+        return darwin_process_references(path)
+    return [], "unavailable"
 
 
 def inbound_links(repo, target):
@@ -139,15 +199,31 @@ def locked_metadata(file):
         raise ValueError("refusing symlinked ownership metadata")
     file.parent.mkdir(parents=True, exist_ok=True)
     lock = file.with_suffix(".lock")
-    descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-    os.close(descriptor)
-    try:
-        yield
-    finally:
-        lock.unlink()
+    if lock.is_symlink():
+        raise ValueError("refusing symlinked ownership metadata lock")
+    if fcntl is not None:
+        # Kernel-managed flock is automatically released if a writer dies unexpectedly.
+        fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            yield
+        finally:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+            finally:
+                os.close(fd)
+    else:
+        descriptor = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(descriptor)
+        try:
+            yield
+        finally:
+            lock.unlink()
 
 
 def save(file, value):
+    if file.parent.is_symlink() or file.is_symlink():
+        raise ValueError("refusing symlinked ownership metadata")
     fd, temporary = tempfile.mkstemp(dir=file.parent, prefix=".state-")
     try:
         with os.fdopen(fd, "w") as stream:
@@ -164,6 +240,20 @@ def validate_root(repo, raw_root):
     if root == repo or not root.is_relative_to(repo) or root.is_relative_to(repo / ".git"):
         raise ValueError(f"worktree root must be a separate directory inside the repository: {root}")
     return root
+
+
+def read_regular_metadata(root_dir, name):
+    meta_dir = root_dir / "_meta"
+    if meta_dir.is_symlink():
+        raise ValueError(f"refusing symlinked ownership metadata directory: {meta_dir}")
+    file = meta_dir / (name + ".json")
+    if file.is_symlink():
+        raise ValueError(f"refusing symlinked ownership metadata: {file}")
+    if not file.exists():
+        return {}
+    if not file.is_file():
+        raise ValueError(f"refusing non-regular ownership metadata: {file}")
+    return json.loads(file.read_text(encoding="utf-8"))
 
 
 def add_checkpoint_flags(parser):
@@ -205,6 +295,22 @@ def format_pr(pr):
     return text if text.startswith("#") else f"#{text}"
 
 
+def ensure_safe_to_remove(repo, target):
+    if dirty(repo, target):
+        raise ValueError("dirty worktree; preserve/commit source and archive untracked evidence first")
+    unknown = unknown_ignored(repo, target)
+    if unknown:
+        raise ValueError("archive ignored source/evidence first: " + ", ".join(unknown[:5]))
+    processes, process_scope = process_references(target)
+    if process_scope == "unavailable":
+        raise ValueError(
+            "live-process inspection is unavailable on this platform; refusing automatic worktree removal")
+    links = inbound_links(repo, target)
+    if processes or links:
+        raise ValueError("worktree is referenced: " + "; ".join(processes + links)[:1000])
+    return process_scope
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo-root", type=Path, required=True)
@@ -227,6 +333,8 @@ def main():
     retire_cmd = commands.add_parser("retire")
     retire_cmd.add_argument("name")
     retire_cmd.add_argument("--apply", action="store_true")
+    check_drop_cmd = commands.add_parser("check-drop")
+    check_drop_cmd.add_argument("name")
     args = parser.parse_args()
 
     repo = args.repo_root.resolve()
@@ -244,16 +352,30 @@ def main():
         if wt_path.parent in root_set:
             entries.append((wt_path.parent, wt_path, item))
 
-    def metadata(root_dir, name):
-        file = root_dir / "_meta" / (name + ".json")
-        return json.loads(file.read_text()) if file.exists() else {}
-
     if args.command in ["status", "prune-candidates", "board"]:
         rows = []
         for root_dir, wt_path, item in entries:
-            state = metadata(root_dir, wt_path.name)
-            changed = dirty(repo, wt_path)
-            candidate = (state.get("state") == "released" and not changed
+            row_error = None
+            try:
+                state = read_regular_metadata(root_dir, wt_path.name)
+            except (OSError, ValueError, json.JSONDecodeError) as err:
+                state = {}
+                row_error = str(err)
+            missing = not wt_path.is_dir()
+            if missing:
+                changed = False
+                size_bytes = 0
+                row_error = row_error or "worktree directory missing; run git worktree prune"
+            else:
+                try:
+                    changed = dirty(repo, wt_path)
+                    size_bytes = allocated(wt_path)
+                except (OSError, subprocess.CalledProcessError) as err:
+                    changed = False
+                    size_bytes = 0
+                    row_error = row_error or str(err)
+            candidate = (not missing and row_error is None
+                         and state.get("state") == "released" and not changed
                          and state.get("released_head") == item["HEAD"])
             if args.command == "prune-candidates" and not candidate:
                 continue
@@ -267,20 +389,22 @@ def main():
                 client=state.get("client"),
                 session_id=state.get("session_id"),
                 pr=state.get("pr"),
-                state=state.get("state", "unclaimed"),
+                state="missing" if missing else state.get("state", "unclaimed"),
                 dirty=changed,
+                missing=missing,
+                error=row_error,
                 summary=state.get("summary"),
                 next_step=state.get("next_step"),
                 blocked_on=state.get("blocked_on"),
                 updated_at=state.get("updated_at"),
                 checkpointed_at=state.get("checkpointed_at"),
-                allocated_bytes=allocated(wt_path),
+                allocated_bytes=size_bytes,
                 retirement_candidate=candidate,
             ))
         if args.command == "board":
             def board_key(row):
                 has_meta = bool(row["owner"] or row["summary"] or row["next_step"]
-                                or row["blocked_on"] or row["pr"])
+                                or row["blocked_on"] or row["pr"] or row["error"])
                 tier = 0 if (row["state"] == "active" or has_meta) else (1 if row["dirty"] else 2)
                 return (tier, -row["allocated_bytes"], row["name"])
             rows.sort(key=board_key)
@@ -303,6 +427,8 @@ def main():
                     f'{row["allocated_bytes"] / 2**30:7.2f} {row["name"]}'
                 )
                 details = []
+                if row["error"]:
+                    details.append(f'error={row["error"]}')
                 if row["session_id"]:
                     details.append(f'session={row["session_id"]}')
                 if row["summary"]:
@@ -319,6 +445,8 @@ def main():
             for row in rows:
                 print(f'{row["allocated_bytes"] / 2**30:7.2f} {row["state"]:11} '
                       f'{str(row["dirty"]):5} {(row["owner"] or "-"):17} {row["name"]}')
+                if row["error"]:
+                    print(f'  error={row["error"]}')
             print("Sizes are allocated per row; shared hardlinks make row totals non-additive.")
         return
 
@@ -337,17 +465,30 @@ def main():
         raise ValueError(
             f"ambiguous task name {args.name} across multiple worktree roots ({matched_roots}); "
             "set BEAM_TASK_WORKTREE_ROOT explicitly")
-    root_dir, target, entry = matches[0]
+    root_dir, target, _ = matches[0]
     if target.is_symlink():
         raise ValueError("refusing a symlinked worktree")
+    if not target.is_dir():
+        raise ValueError(f"worktree directory missing: {target}; run git worktree prune")
     file = root_dir / "_meta" / (args.name + ".json")
+
+    if args.command == "check-drop":
+        state = read_regular_metadata(root_dir, args.name)
+        if state.get("state") == "active":
+            raise ValueError(
+                f"worktree {args.name} is actively claimed by {state.get('owner')}; "
+                "release it and use retire instead")
+        ensure_safe_to_remove(repo, target)
+        return
+
     with locked_metadata(file):
-        state = metadata(root_dir, args.name)
+        state = read_regular_metadata(root_dir, args.name)
         timestamp = now()
+        current_head, current_branch = live_worktree_state(repo, target)
         if args.command == "claim":
             if state.get("state") == "active" and state.get("owner") != args.owner:
                 raise ValueError("worktree already has an active owner")
-            state.update(owner=args.owner, state="active", head=entry["HEAD"], updated_at=timestamp)
+            state.update(owner=args.owner, state="active", head=current_head, updated_at=timestamp)
             apply_checkpoint_fields(state, args, timestamp)
             save(file, state)
             print(f"Claimed {args.name} for {args.owner}")
@@ -359,10 +500,12 @@ def main():
                 state["owner"] = args.owner
                 if state.get("state") in {None, "unclaimed"}:
                     state["state"] = "active"
-            state["head"] = entry["HEAD"]
+            state["head"] = current_head
             state["updated_at"] = timestamp
             if not apply_checkpoint_fields(state, args, timestamp) and not args.owner:
-                raise ValueError("checkpoint requires at least one metadata flag (--owner, --client, --session, --pr, --summary, --next, --blocked, or --clear-blocked)")
+                raise ValueError(
+                    "checkpoint requires at least one metadata flag "
+                    "(--owner, --client, --session, --pr, --summary, --next, --blocked, or --clear-blocked)")
             save(file, state)
             print(f"Checkpointed {args.name}")
             return
@@ -375,31 +518,32 @@ def main():
         unknown = unknown_ignored(repo, target)
         if unknown:
             raise ValueError("archive ignored source/evidence first: " + ", ".join(unknown[:5]))
-        if not entry.get("branch"):
+        if not current_branch:
             raise ValueError("retain detached work in a branch before retirement")
         if args.command == "release":
-            state.update(state="released", released_head=entry["HEAD"], updated_at=timestamp)
+            state.update(state="released", released_head=current_head, updated_at=timestamp)
             save(file, state)
             print(f"Released {args.name}; owner asserts all producers and borrowers settled")
             return
-        if state.get("state") != "released" or state.get("released_head") != entry["HEAD"]:
+        if state.get("state") != "released" or state.get("released_head") != current_head:
             raise ValueError("release the current head before retirement")
-        processes, process_scope = process_references(target)
-        links = inbound_links(repo, target)
-        if processes or links:
-            raise ValueError("worktree is referenced: " + "; ".join(processes + links)[:1000])
-        plan = dict(name=args.name, path=str(target), head=entry["HEAD"],
-                    retained_branch=entry["branch"], allocated_bytes=allocated(target),
+        process_scope = ensure_safe_to_remove(repo, target)
+        # Re-check HEAD immediately before removal to narrow any concurrent commit window.
+        latest_head, latest_branch = live_worktree_state(repo, target)
+        if latest_head != state.get("released_head") or latest_branch != current_branch:
+            raise ValueError("release the current head before retirement")
+        plan = dict(name=args.name, path=str(target), head=latest_head,
+                    retained_branch=latest_branch, allocated_bytes=allocated(target),
                     process_check=process_scope, apply=args.apply)
         if not args.apply:
             print(json.dumps(plan, indent=2))
             return
         git(repo, "worktree", "remove", str(target))
-        if git(repo, "rev-parse", entry["branch"]).decode().strip() != entry["HEAD"]:
+        if git(repo, "rev-parse", latest_branch).decode().strip() != latest_head:
             raise ValueError("retained branch changed; inspect before further maintenance")
         state.update(state="retired", retired_at=timestamp, retirement=plan)
         save(file, state)
-        print(f'Retired {args.name}; preserved {entry["branch"]} at {entry["HEAD"]}')
+        print(f"Retired {args.name}; preserved {latest_branch} at {latest_head}")
 
 
 if __name__ == "__main__":
