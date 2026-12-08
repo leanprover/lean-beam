@@ -2305,13 +2305,16 @@ private def checkResponsePayloadBounds : IO Unit := do
   let cliRunAt ← requireObjVal "CLI bounded runAt result" "result" cliRunAtEnvelope
   require "CLI and MCP bounded runAt projections match" (cliRunAt == runAtBounded)
 
-  -- 7 large info + 1 large error + 1 short info: error must not be displaced by leading info,
-  -- and original producer order is preserved among retained messages.
+  -- Mixed severities (info, warning, info, error, short info): errors > warnings > info are
+  -- prioritized when packing under 16 KiB, then original producer order is restored.
   let mixedMessages : Array Beam.LSP.RunAt.Message :=
-    ((Array.range 7).map fun i => {
+    ((Array.range 5).map fun i => {
       severity := .information
       text := s!"info_{i}: {longMsg}"
     }) ++ #[
+      { severity := .warning, text := s!"IMPORTANT_WARN: {longMsg}" },
+      { severity := .information, text := s!"info_dropped_1: {longMsg}" },
+      { severity := .information, text := s!"info_dropped_2: {longMsg}" },
       { severity := .error, text := s!"CRITICAL_ERR: {longMsg}" },
       { severity := .information, text := "trailing_short_info" }
     ]
@@ -2324,14 +2327,15 @@ private def checkResponsePayloadBounds : IO Unit := do
     Beam.Mcp.normalizeBrokerResponse (.leanOperation .runAt)
       (Beam.Broker.Response.success mixedRunAt)
   let mixedKept ← IO.ofExcept <| mixedBounded.getObjValAs? (Array Json) "messages"
+  let mixedSeverities := mixedKept.filterMap fun item => (item.getObjValAs? String "severity").toOption
   require "mixed severity runAt fits within 16 KiB"
     ((Json.arr mixedKept).compress.utf8ByteSize <= Beam.Output.maxRunAtMessagesBytes)
-  require "mixed severity runAt retains the error message even after 7 large infos"
-    (mixedKept.any fun item =>
-      (item.getObjValAs? String "severity").toOption == some "error" &&
-      ((item.getObjValAs? String "text").toOption.getD "").contains "CRITICAL_ERR:")
-  require "mixed severity runAt restores producer order (trailing_short_info stays after error)"
-    ((mixedKept.back?.bind fun item => (item.getObjValAs? String "text").toOption) ==
+  require "mixed severity runAt retains error and warning ahead of excess infos"
+    (mixedKept.any (fun item => ((item.getObjValAs? String "text").toOption.getD "").contains "CRITICAL_ERR:") &&
+     mixedKept.any (fun item => ((item.getObjValAs? String "text").toOption.getD "").contains "IMPORTANT_WARN:"))
+  require "mixed severity runAt restores original producer order (info before warning before error before trailing info)"
+    (mixedSeverities == #["information", "information", "information", "information", "information", "warning", "error", "information"] &&
+     (mixedKept.back?.bind fun item => (item.getObjValAs? String "text").toOption) ==
       some "trailing_short_info")
   requireJsonInt "mixed severity runAt reports exact omitted_messages" "omitted_messages"
     (Int.ofNat (mixedMessages.size - mixedKept.size)) mixedBounded
@@ -2378,7 +2382,8 @@ private def checkResponsePayloadBounds : IO Unit := do
     ((prioArr[0]!.getObjValAs? String "name").toOption == some "Local.a" &&
      (prioArr[1]!.getObjValAs? String "name").toOption == some "Local.b" &&
      (prioArr[2]!.getObjValAs? String "name").toOption == some "Std.sym_0")
-  -- Percent-encoded path (%20) under a workspace with spaces is recognized as workspace-local.
+  -- Percent-encoded path (%20) under a workspace with spaces is recognized as workspace-local,
+  -- and POSIX root `/` as well as `/../repo/A.lean` normalize cleanly.
   let spacedRoot := System.FilePath.mk "/my repo"
   let spacedSyms := Json.arr #[
     mkSym "External.x" "file:///other/X.lean",
@@ -2393,6 +2398,26 @@ private def checkResponsePayloadBounds : IO Unit := do
     ((spacedArr[0]!.getObjValAs? String "name").toOption == some "SpacedLocal.z" &&
      (spacedArr[1]!.getObjValAs? String "name").toOption == some "External.x" &&
      (spacedArr[2]!.getObjValAs? String "name").toOption == some "Escaped.y")
+  let rootSlashSyms := Json.arr #[
+    mkSym "Invalid.u" "not-a-file-uri",
+    mkSym "UnderSlash.a" "file:///a/B.lean"
+  ]
+  let rootSlashPrio := Beam.Broker.prioritizeWorkspaceSymbols (System.FilePath.mk "/") rootSlashSyms
+  let rootSlashArr ← match rootSlashPrio with
+    | .arr xs => pure xs
+    | _ => throw <| IO.userError "prioritizeWorkspaceSymbols must preserve array for / root"
+  require "POSIX / root preserves leading slash and prioritizes ordinary file URIs"
+    ((rootSlashArr[0]!.getObjValAs? String "name").toOption == some "UnderSlash.a")
+  let dotdotRootSyms := Json.arr #[
+    mkSym "Other.o" "file:///other/O.lean",
+    mkSym "RootDotDotLocal.a" "file:///../repo/A.lean"
+  ]
+  let dotdotRootPrio := Beam.Broker.prioritizeWorkspaceSymbols rootPath dotdotRootSyms
+  let dotdotRootArr ← match dotdotRootPrio with
+    | .arr xs => pure xs
+    | _ => throw <| IO.userError "prioritizeWorkspaceSymbols must preserve array for /../repo"
+  require "POSIX /../repo/A.lean normalizes to /repo/A.lean and prioritizes as local"
+    ((dotdotRootArr[0]!.getObjValAs? String "name").toOption == some "RootDotDotLocal.a")
   let wsResp ← expectToolOk "bounded workspace_symbols" <|
     Beam.Mcp.normalizeBrokerResponse (.leanOperation .workspaceSymbols)
       (Beam.Broker.Response.success prioritized)
@@ -2450,6 +2475,21 @@ private def checkResponsePayloadBounds : IO Unit := do
   requireFieldAbsent "singleton oversized document_symbols has no omitted top-level count" "omitted" singletonDocResp
   require "singleton oversized document_symbols fits within 16 KiB"
     ((Json.arr singletonDocKept).compress.utf8ByteSize <= Beam.Output.maxSymbolListBytes)
+  -- Singleton oversized leaf DocumentSymbol (17,000-char name, no children) clips its name instead of returning value: [].
+  let hugeLeafSymbol := Json.mkObj [
+    ("name", toJson (String.ofList (List.replicate 17000 'n'))),
+    ("detail", toJson (String.ofList (List.replicate 2000 'd'))),
+    ("kind", toJson (12 : Nat))
+  ]
+  let leafDocResp ← expectToolOk "singleton oversized leaf document_symbols" <|
+    Beam.Mcp.normalizeBrokerResponse (.leanOperation .documentSymbols)
+      (Beam.Broker.Response.success <| Json.arr #[hugeLeafSymbol])
+  let leafDocKept ← IO.ofExcept <| leafDocResp.getObjValAs? (Array Json) "value"
+  require "singleton oversized leaf document_symbols keeps clipped symbol" (leafDocKept.size == 1)
+  requireJsonBool "singleton oversized leaf document_symbols marks truncated" "truncated" true leafDocKept[0]!
+  requireFieldAbsent "singleton oversized leaf document_symbols has no omitted count" "omitted" leafDocResp
+  require "singleton oversized leaf document_symbols fits within 16 KiB"
+    ((Json.arr leafDocKept).compress.utf8ByteSize <= Beam.Output.maxSymbolListBytes)
 
 def main : IO Unit := do
   checkToolNames

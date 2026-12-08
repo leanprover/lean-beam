@@ -241,33 +241,46 @@ def proofStateJson (proofState : Beam.LSP.Lib.ProofState)
     [("goals", Json.arr kept)] ++
     (if omitted > 0 then [("omitted", toJson omitted)] else [])
 
-/-- Trim a single oversized `DocumentSymbol` object's `children` array so a large top-level
-namespace does not yield an empty symbol list. -/
-private def fitOversizedDocumentSymbol (maxBytes : Nat) (item : Json) : Option Json := Id.run do
+/-- Trim a single oversized symbol object (`DocumentSymbol` or `SymbolInformation`) by clipping
+oversized string fields and, if present, trimming its `children` array so a large leading symbol
+does not collapse to an empty symbol list. -/
+private def fitOversizedSymbol (maxBytes : Nat) (item : Json) : Option Json := Id.run do
   let .obj fields := item | return none
-  let some (.arr children) := fields.get? "children" | return none
-  let baseObj := Json.obj (((fields.insert "children" (.arr #[])).insert "truncated" (.bool true)).insert
-    "omitted_children" (toJson children.size))
-  let skeletonBytes := baseObj.compress.utf8ByteSize
-  if skeletonBytes > maxBytes then
-    return none
-  let mut kept : Array Json := #[]
-  let mut usedBytes := skeletonBytes
-  for child in children do
-    let cBytes := child.compress.utf8ByteSize
-    let sep := if kept.isEmpty then 0 else 1
-    if usedBytes + sep + cBytes <= maxBytes then
-      kept := kept.push child
-      usedBytes := usedBytes + sep + cBytes
-    else
-      break
-  let omittedChildren := children.size - kept.size
-  let finalFields :=
-    ((fields.insert "children" (.arr kept)).insert "truncated" (.bool true))
-  let finalFields :=
-    if omittedChildren > 0 then finalFields.insert "omitted_children" (toJson omittedChildren)
-    else finalFields
-  return some (Json.obj finalFields)
+  let mut fields := fields
+  for (fieldName, cap) in #[("name", 512), ("detail", 512), ("containerName", 512)] do
+    if let some (.str value) := fields.get? fieldName then
+      let (clipped, _) := clipText cap value
+      fields := fields.insert fieldName (.str clipped)
+  fields := fields.insert "truncated" (.bool true)
+  match fields.get? "children" with
+  | some (.arr children) =>
+      let baseObj := Json.obj ((fields.insert "children" (.arr #[])).insert
+        "omitted_children" (toJson children.size))
+      let skeletonBytes := baseObj.compress.utf8ByteSize
+      if skeletonBytes > maxBytes then
+        return none
+      let mut kept : Array Json := #[]
+      let mut usedBytes := skeletonBytes
+      for child in children do
+        let cBytes := child.compress.utf8ByteSize
+        let sep := if kept.isEmpty then 0 else 1
+        if usedBytes + sep + cBytes <= maxBytes then
+          kept := kept.push child
+          usedBytes := usedBytes + sep + cBytes
+        else
+          break
+      let omittedChildren := children.size - kept.size
+      let finalFields := fields.insert "children" (.arr kept)
+      let finalFields :=
+        if omittedChildren > 0 then finalFields.insert "omitted_children" (toJson omittedChildren)
+        else finalFields
+      return some (Json.obj finalFields)
+  | _ =>
+      let candidate := Json.obj fields
+      if candidate.compress.utf8ByteSize <= maxBytes then
+        return some candidate
+      else
+        return none
 
 /-- Bound a symbol list (`workspace_symbols` / `document_symbols`) to compact public JSON bytes
 and an optional item count limit. Leaves arrays that fit within bounds unchanged. -/
@@ -294,7 +307,7 @@ def projectSymbolList
   let mut wasTrimmed := false
   if kept.isEmpty then
     if let some first := items[0]? then
-      if let some trimmed := fitOversizedDocumentSymbol (maxBytes - 2) first then
+      if let some trimmed := fitOversizedSymbol (maxBytes - 2) first then
         kept := #[trimmed]
         wasTrimmed := true
   if kept.size == items.size then

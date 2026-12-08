@@ -292,15 +292,28 @@ private def normalizeLexicalPath (path : System.FilePath) : System.FilePath :=
   let components := normalized.components
   match components with
   | [] => normalized
+  | "" :: tail =>
+      -- POSIX absolute path (`/a/b` -> `["", "a", "b"]`, `/` -> `["", ""]`).
+      let stack := tail.foldl (init := ([] : List String)) fun acc seg =>
+        if seg == "." || seg.isEmpty then
+          acc
+        else if seg == ".." then
+          acc.dropLast
+        else
+          acc ++ [seg]
+      if stack.isEmpty then
+        System.mkFilePath ["", ""]
+      else
+        System.mkFilePath ("" :: stack)
   | head :: tail =>
-      let isRootHead := head == "/" || head.endsWith ":" || head.endsWith "\\" || head.endsWith "/"
-      let initStack : List String := if isRootHead then [head] else []
-      let rest := if isRootHead then tail else components
+      let isDriveRoot := head.endsWith ":" || head.endsWith "\\" || head.endsWith "/"
+      let initStack : List String := if isDriveRoot then [head] else []
+      let rest := if isDriveRoot then tail else components
       let stack := rest.foldl (init := initStack) fun acc seg =>
         if seg == "." || seg.isEmpty then
           acc
         else if seg == ".." then
-          if isRootHead then
+          if isDriveRoot then
             if acc.length > 1 then acc.dropLast else acc
           else
             match acc.getLast? with

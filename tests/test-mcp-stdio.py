@@ -3615,8 +3615,8 @@ def run_diagnostic_overflow(repo_root, fixture_root, timeout):
             blocker = client.send_request("tools/call", with_modern_metadata({
                 "name": "lean_run_at", "arguments": {
                     "path": "McpConcurrency.lean", "version": version,
-                    "line": 2, "character": 0,
-                    "text": "#eval String.ofList (List.replicate (512 * 1024) 'x')",
+                    "line": 41, "character": 2,
+                    "text": "run_tac Lean.addTrace `debug (String.ofList (List.replicate (512 * 1024) 'x'))",
                 },
             }), request_id="diagnostic-writer-blocker")
             client.wait_for_trace("stdout write start kind=response", "diagnostic writer did not block",
@@ -3696,9 +3696,9 @@ def run_blocked_stdout_eof_cleanup(repo_root, fixture_root, timeout):
 
                 pid_literal = json.dumps(str(pid_path), ensure_ascii=False)
                 probe = (
-                    "#eval (do\n"
+                    "run_tac do\n"
                     f"  IO.FS.writeFile {pid_literal} (toString (← IO.Process.getPID))\n"
-                    "  pure (String.ofList (List.replicate (512 * 1024) 'x')) : IO String)"
+                    "  Lean.addTrace `debug (String.ofList (List.replicate (512 * 1024) 'x'))"
                 )
                 client.send_request(
                     "tools/call",
@@ -3707,8 +3707,8 @@ def run_blocked_stdout_eof_cleanup(repo_root, fixture_root, timeout):
                         "arguments": {
                             "path": "McpConcurrency.lean",
                             "version": version,
-                            "line": 2,
-                            "character": 0,
+                            "line": 41,
+                            "character": 2,
                             "text": probe,
                         },
                     }),
