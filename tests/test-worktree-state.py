@@ -174,17 +174,42 @@ class WorktreeLifecycle(unittest.TestCase):
             by_name2 = {row["name"]: row for row in board2["worktrees"]}
             self.assertIn("symlinked ownership metadata", by_name2["gone"]["error"])
 
-    def test_check_drop_blocks_claimed_lane_and_ignored_evidence(self):
+    def test_drop_blocks_claimed_lane_and_ignored_evidence(self):
         self.tool("claim", "task", "lane-a")
-        err = self.tool("check-drop", "task", success=False)
+        err = self.tool("drop", "task", success=False)
         self.assertIn("actively claimed", err.stderr)
         self.tool("release", "task", "lane-a")
         evidence = self.target / ".beam/result.json"
         evidence.parent.mkdir(parents=True)
         evidence.write_text('{"keep": true}')
-        err2 = self.tool("check-drop", "task", success=False)
+        err2 = self.tool("drop", "task", success=False)
         self.assertIn("archive ignored source/evidence", err2.stderr)
         self.assertTrue(evidence.exists())
+
+    def test_non_object_metadata_is_reported_per_row_and_darwin_guard_handles_spaces_and_lsof_error(self):
+        meta_dir = self.root / "_meta"
+        meta_dir.mkdir(parents=True, exist_ok=True)
+        (meta_dir / "task.json").write_text("null")
+        board = json.loads(self.tool("board", "--json").stdout)
+        self.assertIn("JSON object", board["worktrees"][0]["error"])
+        # Exercise darwin_process_references directly with mocked lsof/ps outputs.
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("worktree_state", HELPER)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        fake_ok_lsof = subprocess.CompletedProcess([], 0, stdout="p123\nn/tmp/other\n", stderr="")
+        fake_fail_lsof = subprocess.CompletedProcess([], 1, stdout="", stderr="denied")
+        fake_ps = subprocess.CompletedProcess(
+            [], 0, stdout=f"456 python3 {self.target}/script.py\n", stderr="")
+        with mock.patch.object(mod.shutil, "which", return_value="/usr/bin/fake"):
+            with mock.patch.object(mod.subprocess, "run", side_effect=[fake_fail_lsof]):
+                _, scope = mod.darwin_process_references(self.target)
+                self.assertEqual(scope, "unavailable")
+            with mock.patch.object(mod.subprocess, "run", side_effect=[fake_ok_lsof, fake_ps]):
+                hits, scope = mod.darwin_process_references(self.target)
+                self.assertIn("pid 456 argv", hits)
+                self.assertNotEqual(scope, "unavailable")
 
     def test_plan_is_read_only_and_apply_preserves_branch_and_generated_outputs_policy(self):
         product = self.target / ".lake/build/product"

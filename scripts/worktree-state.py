@@ -102,6 +102,8 @@ def darwin_process_references(path):
         lsof_proc = subprocess.run(
             [lsof, "-nP", "-d", "cwd,txt", "-F", "pn"],
             capture_output=True, text=True, check=False)
+        if lsof_proc.returncode != 0 or not lsof_proc.stdout.strip():
+            return [], "unavailable"
         current_pid = None
         for line in lsof_proc.stdout.splitlines():
             if line.startswith("p"):
@@ -116,17 +118,27 @@ def darwin_process_references(path):
                         pass
         ps_proc = subprocess.run(
             [ps, "-axo", "pid=,command="],
-            capture_output=True, text=True, check=True)
+            capture_output=True, text=True, check=False)
+        if ps_proc.returncode != 0:
+            return [], "unavailable"
         path_str = str(path)
         for line in ps_proc.stdout.splitlines():
             parts = line.strip().split(None, 1)
             if len(parts) != 2:
                 continue
             pid, cmdline = parts
-            for token in cmdline.split():
-                if token == path_str or token.startswith(path_str + "/"):
+            start = 0
+            while True:
+                idx = cmdline.find(path_str, start)
+                if idx == -1:
+                    break
+                before_ok = idx == 0 or cmdline[idx - 1] in " \t'\"=:"
+                after_idx = idx + len(path_str)
+                after_ok = after_idx == len(cmdline) or cmdline[after_idx] in " \t'\"/"
+                if before_ok and after_ok:
                     hits.append(f"pid {pid} argv")
                     break
+                start = idx + 1
     except OSError:
         return [], "unavailable"
     return sorted(set(hits)), "macOS lsof(cwd,txt) and ps(argv)"
@@ -253,7 +265,10 @@ def read_regular_metadata(root_dir, name):
         return {}
     if not file.is_file():
         raise ValueError(f"refusing non-regular ownership metadata: {file}")
-    return json.loads(file.read_text(encoding="utf-8"))
+    data = json.loads(file.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"ownership metadata must be a JSON object: {file}")
+    return data
 
 
 def add_checkpoint_flags(parser):
@@ -333,8 +348,8 @@ def main():
     retire_cmd = commands.add_parser("retire")
     retire_cmd.add_argument("name")
     retire_cmd.add_argument("--apply", action="store_true")
-    check_drop_cmd = commands.add_parser("check-drop")
-    check_drop_cmd.add_argument("name")
+    drop_cmd = commands.add_parser("drop")
+    drop_cmd.add_argument("name")
     args = parser.parse_args()
 
     repo = args.repo_root.resolve()
@@ -472,19 +487,20 @@ def main():
         raise ValueError(f"worktree directory missing: {target}; run git worktree prune")
     file = root_dir / "_meta" / (args.name + ".json")
 
-    if args.command == "check-drop":
-        state = read_regular_metadata(root_dir, args.name)
-        if state.get("state") == "active":
-            raise ValueError(
-                f"worktree {args.name} is actively claimed by {state.get('owner')}; "
-                "release it and use retire instead")
-        ensure_safe_to_remove(repo, target)
-        return
-
     with locked_metadata(file):
         state = read_regular_metadata(root_dir, args.name)
         timestamp = now()
         current_head, current_branch = live_worktree_state(repo, target)
+        if args.command == "drop":
+            if state.get("state") == "active":
+                raise ValueError(
+                    f"worktree {args.name} is actively claimed by {state.get('owner')}; "
+                    "release it and use retire instead")
+            ensure_safe_to_remove(repo, target)
+            subprocess.check_call(
+                ["git", "-C", str(repo), "worktree", "remove", str(target)],
+                stdout=subprocess.DEVNULL)
+            return
         if args.command == "claim":
             if state.get("state") == "active" and state.get("owner") != args.owner:
                 raise ValueError("worktree already has an active owner")
@@ -528,12 +544,15 @@ def main():
         if state.get("state") != "released" or state.get("released_head") != current_head:
             raise ValueError("release the current head before retirement")
         process_scope = ensure_safe_to_remove(repo, target)
-        # Re-check HEAD immediately before removal to narrow any concurrent commit window.
+        alloc_bytes = allocated(target)
+        # Re-check HEAD and clean status immediately before removal (after directory walk).
+        if dirty(repo, target):
+            raise ValueError("dirty worktree; preserve/commit source and archive untracked evidence first")
         latest_head, latest_branch = live_worktree_state(repo, target)
         if latest_head != state.get("released_head") or latest_branch != current_branch:
             raise ValueError("release the current head before retirement")
         plan = dict(name=args.name, path=str(target), head=latest_head,
-                    retained_branch=latest_branch, allocated_bytes=allocated(target),
+                    retained_branch=latest_branch, allocated_bytes=alloc_bytes,
                     process_check=process_scope, apply=args.apply)
         if not args.apply:
             print(json.dumps(plan, indent=2))
