@@ -119,7 +119,7 @@ def darwin_process_references(path):
         ps_proc = subprocess.run(
             [ps, "-axo", "pid=,command="],
             capture_output=True, text=True, check=False)
-        if ps_proc.returncode != 0:
+        if ps_proc.returncode != 0 or not ps_proc.stdout.strip():
             return [], "unavailable"
         path_str = str(path)
         for line in ps_proc.stdout.splitlines():
@@ -350,6 +350,7 @@ def main():
     retire_cmd.add_argument("--apply", action="store_true")
     drop_cmd = commands.add_parser("drop")
     drop_cmd.add_argument("name")
+    drop_cmd.add_argument("--expected-branch", help="Require this full branch ref under the lock")
     args = parser.parse_args()
 
     repo = args.repo_root.resolve()
@@ -496,6 +497,12 @@ def main():
                 raise ValueError(
                     f"worktree {args.name} is actively claimed by {state.get('owner')}; "
                     "release it and use retire instead")
+            if not current_branch:
+                raise ValueError("retain detached work in a branch before removal")
+            if args.expected_branch and current_branch != args.expected_branch:
+                raise ValueError(
+                    f"task worktree {target} has {current_branch} checked out, "
+                    f"expected {args.expected_branch}")
             ensure_safe_to_remove(repo, target)
             subprocess.check_call(
                 ["git", "-C", str(repo), "worktree", "remove", str(target)],
@@ -543,11 +550,8 @@ def main():
             return
         if state.get("state") != "released" or state.get("released_head") != current_head:
             raise ValueError("release the current head before retirement")
-        process_scope = ensure_safe_to_remove(repo, target)
         alloc_bytes = allocated(target)
-        # Re-check HEAD and clean status immediately before removal (after directory walk).
-        if dirty(repo, target):
-            raise ValueError("dirty worktree; preserve/commit source and archive untracked evidence first")
+        process_scope = ensure_safe_to_remove(repo, target)
         latest_head, latest_branch = live_worktree_state(repo, target)
         if latest_head != state.get("released_head") or latest_branch != current_branch:
             raise ValueError("release the current head before retirement")

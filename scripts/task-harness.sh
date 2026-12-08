@@ -343,7 +343,7 @@ drop_task() {
   ensure_task_worktree "${path}" "${branch}"
   # Hold the per-worktree metadata lock across safeguard validation and `git worktree remove`
   # so a concurrent `claim` cannot race with `drop` or the Claude Code WorktreeRemove hook.
-  lifecycle drop "${slug}" || die \
+  lifecycle drop "${slug}" --expected-branch "refs/heads/${branch}" || die \
     "could not remove ${path}; see the error above"
   printf 'removed task worktree: %s\nretained branch: %s\n' "${path}" "${branch}" >&2
 }

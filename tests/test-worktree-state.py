@@ -200,16 +200,24 @@ class WorktreeLifecycle(unittest.TestCase):
         spec.loader.exec_module(mod)
         fake_ok_lsof = subprocess.CompletedProcess([], 0, stdout="p123\nn/tmp/other\n", stderr="")
         fake_fail_lsof = subprocess.CompletedProcess([], 1, stdout="", stderr="denied")
+        fake_empty_ps = subprocess.CompletedProcess([], 0, stdout="", stderr="sysctl error")
         fake_ps = subprocess.CompletedProcess(
             [], 0, stdout=f"456 python3 {self.target}/script.py\n", stderr="")
         with mock.patch.object(mod.shutil, "which", return_value="/usr/bin/fake"):
             with mock.patch.object(mod.subprocess, "run", side_effect=[fake_fail_lsof]):
                 _, scope = mod.darwin_process_references(self.target)
                 self.assertEqual(scope, "unavailable")
+            with mock.patch.object(mod.subprocess, "run", side_effect=[fake_ok_lsof, fake_empty_ps]):
+                _, scope = mod.darwin_process_references(self.target)
+                self.assertEqual(scope, "unavailable")
             with mock.patch.object(mod.subprocess, "run", side_effect=[fake_ok_lsof, fake_ps]):
                 hits, scope = mod.darwin_process_references(self.target)
                 self.assertIn("pid 456 argv", hits)
                 self.assertNotEqual(scope, "unavailable")
+        # drop under lock must refuse detached HEAD or mismatched expected branch.
+        self.tool("drop", "task", "--expected-branch", "refs/heads/task/other", success=False)
+        self.git("-C", str(self.target), "checkout", "--detach", "-q")
+        self.tool("drop", "task", success=False)
 
     def test_plan_is_read_only_and_apply_preserves_branch_and_generated_outputs_policy(self):
         product = self.target / ".lake/build/product"
