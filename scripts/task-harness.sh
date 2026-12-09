@@ -229,11 +229,16 @@ resolve_default_base() {
 registered_worktree_branch() {
   local path="$1"
   local toplevel common_dir repo_common_dir
+  local resolved_toplevel resolved_path resolved_common resolved_repo_common
   toplevel="$(git -C "${path}" rev-parse --show-toplevel 2>/dev/null)" || return 1
-  [[ "$(realpath_of "${toplevel}")" == "$(realpath_of "${path}")" ]] || return 1
+  resolved_toplevel="$(realpath_of "${toplevel}")" || return 1
+  resolved_path="$(realpath_of "${path}")" || return 1
+  [[ "${resolved_toplevel}" == "${resolved_path}" ]] || return 1
   common_dir="$(git -C "${path}" rev-parse --path-format=absolute --git-common-dir)" || return 1
   repo_common_dir="$(git -C "${REPO_ROOT}" rev-parse --path-format=absolute --git-common-dir)" || return 1
-  [[ "$(realpath_of "${common_dir}")" == "$(realpath_of "${repo_common_dir}")" ]] || return 1
+  resolved_common="$(realpath_of "${common_dir}")" || return 1
+  resolved_repo_common="$(realpath_of "${repo_common_dir}")" || return 1
+  [[ "${resolved_common}" == "${resolved_repo_common}" ]] || return 1
   checked_out_branch "${path}"
 }
 
@@ -306,14 +311,17 @@ start_task() {
 adopt_task() {
   local task_id="$1"
   local base_ref="$2"
-  local slug branch path current_branch status
+  local slug branch path current_branch status resolved_path resolved_repo
   slug="$(sanitize_task_id "${task_id}")"
   branch="$(branch_name_for "${slug}")"
+  realpath_of "${PWD}" >/dev/null || exit 1
   path="$(git rev-parse --show-toplevel 2>/dev/null)" || die "run adopt from inside a worktree of this repository"
 
   current_branch="$(registered_worktree_branch "${path}")" || die \
     "${path} is not a worktree of ${REPO_ROOT}"
-  [[ "$(realpath_of "${path}")" != "$(realpath_of "${REPO_ROOT}")" ]] || die \
+  resolved_path="$(realpath_of "${path}")" || exit 1
+  resolved_repo="$(realpath_of "${REPO_ROOT}")" || exit 1
+  [[ "${resolved_path}" != "${resolved_repo}" ]] || die \
     "refusing to adopt the primary checkout; use ./scripts/task-harness.sh start <task-id> instead"
   if [[ "${current_branch}" == "${branch}" ]]; then
     [[ -z "${base_ref}" ]] || die \
@@ -368,11 +376,14 @@ report_checkout() {
 }
 
 check_checkout() {
-  local current branch
+  local current branch resolved_current resolved_repo
+  realpath_of "${PWD}" >/dev/null || exit 1
   current="$(git rev-parse --show-toplevel 2>/dev/null)" || die "run check from inside a git worktree"
   branch="$(registered_worktree_branch "${current}")" || die \
     "${current} is not a worktree of ${REPO_ROOT}"
-  if [[ "$(realpath_of "${current}")" == "$(realpath_of "${REPO_ROOT}")" ]]; then
+  resolved_current="$(realpath_of "${current}")" || exit 1
+  resolved_repo="$(realpath_of "${REPO_ROOT}")" || exit 1
+  if [[ "${resolved_current}" == "${resolved_repo}" ]]; then
     [[ "${BEAM_TASK_ALLOW_PRIMARY:-0}" == "1" ]] || die \
       "refusing to work in the primary checkout ${REPO_ROOT}; use ./scripts/task-harness.sh start <task-id> instead"
     printf 'primary checkout override: enabled\n'
