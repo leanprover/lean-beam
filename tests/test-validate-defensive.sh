@@ -134,6 +134,10 @@ for fixture_source in "$fixture_checkout" "$linked_checkout"; do
   fixture_head="$(git -C "$fixture_source" rev-parse HEAD)"
   fixture_branch="$(git -C "$fixture_source" symbolic-ref HEAD)"
   printf '%s\n' 'uncommitted overlay' > "$fixture_source/overlay.txt"
+  # Both the current and legacy harness roots must stay out of source overlays.
+  mkdir -p "$fixture_source/.worktrees/task" "$fixture_source/.codex-worktrees/lean-beam/task"
+  printf '%s\n' 'nested task' > "$fixture_source/.worktrees/task/marker"
+  printf '%s\n' 'legacy task' > "$fixture_source/.codex-worktrees/lean-beam/task/marker"
   fixture_copy="$fixture_root/copy-$(basename "$fixture_source")"
   mkdir -p "$fixture_copy"
   beam_test_overlay_install_source "$fixture_source" "$fixture_copy"
@@ -148,6 +152,8 @@ for fixture_source in "$fixture_checkout" "$linked_checkout"; do
     exit 1
   fi
   grep -qxF 'uncommitted overlay' "$fixture_copy/overlay.txt"
+  [ ! -e "$fixture_copy/.worktrees" ]
+  [ ! -e "$fixture_copy/.codex-worktrees" ]
   git -C "$fixture_copy" config user.name 'Disposable Fixture'
   git -C "$fixture_copy" config user.email 'disposable-fixture@example.invalid'
   git -C "$fixture_copy" commit --allow-empty --no-gpg-sign -q -m 'commit inside installer copy'
@@ -157,6 +163,8 @@ for fixture_source in "$fixture_checkout" "$linked_checkout"; do
     [ -d .git ]
     [ "$(git rev-parse --absolute-git-dir)" = "$(pwd -P)/.git" ]
     grep -qxF "uncommitted overlay" overlay.txt
+    [ ! -e .worktrees ]
+    [ ! -e .codex-worktrees ]
     fixture_head="$(git rev-parse HEAD)"
     git config user.name "Disposable Validation"
     git config user.email "disposable-validation@example.invalid"

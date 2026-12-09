@@ -122,19 +122,26 @@ The repo includes:
 - `lake exe beam-daemon`
 - `lake exe beam-daemon-smoke-test`
 - [scripts/lean-beam](scripts/lean-beam)
-- [scripts/codex-harness.sh](scripts/codex-harness.sh)
-- [scripts/codex-session-start.sh](scripts/codex-session-start.sh)
+- [scripts/task-harness.sh](scripts/task-harness.sh)
+- [scripts/with-beam-lake-cache](scripts/with-beam-lake-cache)
 - [scripts/validate-defensive.sh](scripts/validate-defensive.sh)
 
-The Codex harness scripts are maintainer workflow helpers for this repository. They are not part of
-the public `lean-beam` API or the installed skill surface.
+The task harness and cache scripts are maintainer workflow helpers for this repository. They are
+not part of the public `lean-beam` API or the installed skill surface.
 
 When working locally:
 
-- start new Codex tasks from `./scripts/codex-harness.sh session start <task-id>` so the task runs
-  in a dedicated git worktree instead of the primary checkout
-- let the harness keep its default persistent worktree root under
-  `<repo>/.codex-worktrees/lean-beam`; do not place long-lived task worktrees under `/tmp`
+- choose your worktree entrypoint by current checkout:
+  - from the primary checkout: run `./scripts/task-harness.sh start <task-id>` (or `start --resume <task-id>`) and enter the printed path
+  - inside an existing task checkout: run `./scripts/task-harness.sh check` before editing
+  - inside a clean detached tool-created worktree: run `./scripts/task-harness.sh adopt <task-id>` (defaults to `HEAD`; pass an explicit base ref such as `origin/main` to switch)
+- let the harness keep its default persistent worktree root under `<repo>/.worktrees`; do not place
+  long-lived task worktrees under `/tmp`
+- run ordinary local Lake builds through `./scripts/with-beam-lake-cache COMMAND [ARG...]` so
+  same-toolchain worktrees share hardlinked Lake artifacts
+- remove a clean finished task worktree with `./scripts/task-harness.sh drop <task-id>`; `drop`
+  preserves the task branch and refuses uncommitted or untracked changes (ignored build caches such
+  as `.lake` and `.beam` are removed with the checkout)
 - keep destructive shell cleanup scoped to owned temp/worktree paths; do not use broad `rm` or
   `rm -rf` against repo-local `.beam`, install caches, or user homes as part of normal workflows
 - for LSP request / handle / scenario changes, run `bash tests/test-lsp.sh`
