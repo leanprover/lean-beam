@@ -132,21 +132,22 @@ not part of the public `lean-beam` API or the installed skill surface.
 
 When working locally:
 
-- start new tasks from `./scripts/task-harness.sh start <task-id>` (or `start --resume <task-id>`
-  for an existing task, or `adopt <task-id>` in a tool-created detached worktree) so work runs in a
-  dedicated git worktree instead of the primary checkout
+- choose your worktree entrypoint by current checkout:
+  - from the primary checkout: run `./scripts/task-harness.sh start <task-id>` (or `start --resume <task-id>`) and enter the printed path
+  - inside an existing task checkout: run `./scripts/task-harness.sh check` and verify lane ownership before editing
+  - inside a clean detached tool-created worktree: run `./scripts/task-harness.sh adopt <task-id>` (defaults to `HEAD`; pass an explicit base ref such as `origin/main` to switch); note `board` manages checkouts under `.worktrees/` and legacy `.codex-worktrees/lean-beam/`
 - let the harness keep its default persistent worktree root under `<repo>/.worktrees` (and inspect
   existing legacy `.codex-worktrees/lean-beam` worktrees via `status`/`board`); do not place
   long-lived task worktrees under `/tmp`
-- set `BEAM_TASK_OWNER` (and optionally `BEAM_TASK_CLIENT`, `BEAM_TASK_SESSION`) when starting a
-  task, or record lane ownership and handoff state with `claim` / `checkpoint` so `./scripts/task-harness.sh board`
-  can recover active lanes cleanly after pauses or reboots
-- inspect `./scripts/task-harness.sh status` before starting a large build, and run ordinary local
-  Lake builds through `scripts/with-beam-lake-cache COMMAND [ARG...]` so same-toolchain worktrees
-  share the repository's artifact cache without changing artifact restore policy
-- for a clean, settled task, use `release <task-id> <owner>`, preview `retire <task-id>`, then add
-  `--apply`; retirement preserves the branch and refuses dirty/untracked work, unknown ignored
-  evidence, live process users, and inbound symlinks
+- set `BEAM_TASK_OWNER` (and optionally `BEAM_TASK_CLIENT`, `BEAM_TASK_SESSION`) when starting or
+  resuming a claimed task, update active handoff notes with `checkpoint <task-id> --owner <owner>`,
+  and transfer unfinished or dirty lanes cleanly with `handoff <task-id> --from <old> --to <new>`
+- inspect `./scripts/task-harness.sh board` for active lanes and `./scripts/task-harness.sh status`
+  for per-worktree disk sizes before a large build (hardlinked cache artifacts make size rows
+  non-additive), and run ordinary local Lake builds through `scripts/with-beam-lake-cache COMMAND [ARG...]`
+- for a clean, settled claimed task, use `release <task-id> <owner>`, preview `retire <task-id>`,
+  then add `--apply`; use `drop <task-id>` only for clean unclaimed checkouts; both preserve the
+  branch and refuse dirty/untracked work, unknown ignored evidence, live borrowers, and inbound symlinks
 - keep destructive shell cleanup scoped to owned temp/worktree paths; do not use broad `rm` or
   `rm -rf` against repo-local `.beam`, install caches, or user homes as part of normal workflows
 - for LSP request / handle / scenario changes, run `bash tests/test-lsp.sh`

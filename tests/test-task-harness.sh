@@ -289,12 +289,12 @@ expect_harness_ok dirty-primary-resume start --resume explicit-base
 assert_not_contains "$tmp_root/dirty-primary-resume.err" "has tracked edits"
 git -C "$repo" checkout --quiet -- README
 
-# adopt turns a clean detached worktree made by another tool into a task branch from the base.
+# adopt turns a clean detached worktree made by another tool into a task branch at HEAD by default.
 external="$fixture_root/external-worktree"
 git -C "$repo" worktree add --quiet --detach "$external" main
 HARNESS_CWD="$external" expect_harness_ok adopt adopt adopted
 expect_stdout_path adopt "$external"
-expect_same_commit "adopted task" task/adopted "$upstream_head"
+expect_same_commit "adopted task" task/adopted main
 if [ "$(git -C "$external" symbolic-ref --short HEAD)" != "task/adopted" ]; then
   echo "expected adopt to check out task/adopted in place" >&2
   exit 1
@@ -305,27 +305,26 @@ HARNESS_CWD="$external" expect_harness_fails_with adopt-again-base "an explicit 
   adopt adopted main
 HARNESS_CWD="$external" expect_harness_fails_with adopt-again-invalid-base "an explicit base-ref requires a fresh detached worktree" \
   adopt adopted nonexistent-ref
-expect_same_commit "repeated adoption preserves the selected commit" refs/heads/task/adopted "$upstream_head"
+expect_same_commit "repeated adoption preserves the selected commit" refs/heads/task/adopted main
 HARNESS_CWD="$external" expect_harness_fails_with adopt-other "already has branch task/adopted checked out" \
   adopt another
 
-# An explicit HEAD keeps the detached commit without contacting an unavailable origin.
+# An explicit base-ref (e.g. origin/main) switches a fresh detached worktree onto that ref.
 explicit_external="$fixture_root/explicit-external-worktree"
 git -C "$repo" worktree add --quiet --detach "$explicit_external" main
-origin_url="$(git -C "$repo" remote get-url origin)"
-git -C "$repo" remote set-url origin "$fixture_root/missing-origin.git"
-HARNESS_CWD="$explicit_external" expect_harness_ok adopt-explicit adopt adopted-explicit HEAD
+HARNESS_CWD="$explicit_external" expect_harness_ok adopt-explicit adopt adopted-explicit origin/main
 expect_stdout_path adopt-explicit "$explicit_external"
-expect_same_commit "explicit adopted task" task/adopted-explicit main
-assert_not_contains "$tmp_root/adopt-explicit.err" "could not fetch"
+expect_same_commit "explicit adopted task" task/adopted-explicit "$upstream_head"
 
-# Default adoption uses cached origin/main offline, rather than the detached commit.
+# Default adoption keeps HEAD offline without contacting an unavailable origin.
 offline_external="$fixture_root/offline-external-worktree"
 git -C "$repo" worktree add --quiet --detach "$offline_external" main
+origin_url="$(git -C "$repo" remote get-url origin)"
+git -C "$repo" remote set-url origin "$fixture_root/missing-origin.git"
 HARNESS_CWD="$offline_external" expect_harness_ok adopt-offline adopt adopted-offline
 expect_stdout_path adopt-offline "$offline_external"
-expect_same_commit "offline adopted task" task/adopted-offline "$upstream_head"
-assert_contains_literal "$tmp_root/adopt-offline.err" "could not fetch origin/main; using the last fetched copy"
+expect_same_commit "offline adopted task" task/adopted-offline main
+assert_not_contains "$tmp_root/adopt-offline.err" "could not fetch"
 git -C "$repo" remote set-url origin "$origin_url"
 
 HARNESS_CWD="$repo" expect_harness_fails_with adopt-primary "refusing to adopt the primary checkout" adopt primary
@@ -335,11 +334,16 @@ printf 'stray\n' > "$dirty_external/stray"
 HARNESS_CWD="$dirty_external" expect_harness_fails_with adopt-dirty "adopt needs a clean checkout" adopt dirty
 HARNESS_CWD="$tmp_root" expect_harness_fails_with adopt-outside "run adopt from inside a worktree" adopt outside
 
-# The Claude Code WorktreeCreate hook starts a task from the hook name and prints only its path.
-printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"bold-oak-a3f2"}\n' "$repo" > "$tmp_root/create.json"
-HARNESS_STDIN="$tmp_root/create.json" expect_harness_ok hook-create hook claude-worktree-create
+# The Claude Code WorktreeCreate hook starts a task from the hook name, records session_id without
+# auto-claiming even when BEAM_TASK_OWNER is set, and prints only its path.
+printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"bold-oak-a3f2","session_id":"claude-sess-99"}\n' "$repo" > "$tmp_root/create.json"
+BEAM_TASK_OWNER="ambient-owner" HARNESS_STDIN="$tmp_root/create.json" expect_harness_ok hook-create hook claude-worktree-create
 expect_stdout_path hook-create "$default_root/bold-oak-a3f2"
 expect_same_commit "hook task" task/bold-oak-a3f2 "$upstream_head"
+expect_harness_ok hook-board board --json
+assert_contains_literal "$tmp_root/hook-board.out" '"session_id": "claude-sess-99"'
+assert_contains_literal "$tmp_root/hook-board.out" '"client": "claude"'
+assert_not_contains "$tmp_root/hook-board.out" '"ambient-owner"'
 # Asking for the same name again resumes the task instead of failing.
 HARNESS_STDIN="$tmp_root/create.json" expect_harness_ok hook-create-again hook claude-worktree-create
 expect_stdout_path hook-create-again "$default_root/bold-oak-a3f2"
@@ -387,15 +391,29 @@ override_root="$repo/.worktrees-override"
 BEAM_TASK_WORKTREE_ROOT="$override_root" expect_harness_ok override start override-task
 expect_stdout_path override "$override_root/override-task"
 
-# Lifecycle commands work end-to-end through task-harness.sh, including lane checkpoints and board.
+# Lifecycle commands work end-to-end through task-harness.sh, including lane checkpoints, handoff, and board.
 expect_harness_ok claim-nested claim nested coord --client agy --session s1 --pr 460 --summary "harness lane" --next "run CI"
-expect_harness_ok checkpoint-nested checkpoint nested --blocked "waiting on review"
+expect_harness_fails_with checkpoint-ownerless "actively claimed by coord" checkpoint nested --blocked "hijack"
+expect_harness_ok checkpoint-nested checkpoint nested --owner coord --blocked "waiting on review"
+expect_harness_fails_with resume-anon "actively claimed by coord" start --resume nested
+BEAM_TASK_OWNER="other" expect_harness_fails_with resume-other "actively claimed by coord" start --resume nested
+BEAM_TASK_OWNER="coord" expect_harness_ok resume-owner start --resume nested
+printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"nested","session_id":"claude-hijack"}\n' "$repo" > "$tmp_root/create-claimed.json"
+HARNESS_STDIN="$tmp_root/create-claimed.json" expect_harness_fails_with hook-create-claimed \
+  "actively claimed by coord" hook claude-worktree-create
 expect_harness_fails_with drop-claimed "actively claimed" drop nested
 assert_file "$default_root/nested/README"
+# Dirty handoff transfers active ownership cleanly without touching git state.
+printf 'wip\n' >> "$default_root/nested/README"
+expect_harness_ok handoff-nested handoff nested --from coord --to codex-lane --client codex --session c2 --clear-blocked
 expect_harness_ok board-json board --json
-assert_contains_literal "$tmp_root/board-json.out" '"session_id": "s1"'
-assert_contains_literal "$tmp_root/board-json.out" '"blocked_on": "waiting on review"'
-expect_harness_ok release-nested release nested coord
+assert_contains_literal "$tmp_root/board-json.out" '"owner": "codex-lane"'
+assert_contains_literal "$tmp_root/board-json.out" '"session_id": "c2"'
+assert_not_contains "$tmp_root/board-json.out" '"schema_version"'
+assert_not_contains "$tmp_root/board-json.out" '"allocated_bytes"'
+git -C "$default_root/nested" checkout --quiet -- README
+expect_harness_ok release-nested release nested codex-lane
+expect_harness_fails_with drop-released "is released; use retire instead of drop" drop nested
 expect_harness_ok retire-nested retire nested --apply
 assert_not_exists "$default_root/nested"
 expect_branch task/nested

@@ -61,16 +61,20 @@ legacy `.codex-worktrees/lean-beam` worktrees in `status`, `board`, `claim`, `ch
 `release`, and `retire`) rather than `/tmp` or a home-global worktree root. Claude Code's
 `.claude/settings.json` hooks route built-in worktree creation and removal through the same script.
 
-Record durable multi-agent handoff state before pauses or reboots, and inspect all lanes in one
-command:
+Record durable multi-agent handoff state before pauses or reboots, transfer unfinished dirty lanes
+explicitly with `handoff`, and inspect all lanes in one command (`board` skips disk-size walks
+unless `--sizes` is passed; `status` reports non-additive hardlink-aware sizes):
 
 ```bash
 ./scripts/task-harness.sh checkpoint <task-id> --owner <lane> --client agy --pr <num> --summary "..." --next "..."
+./scripts/task-harness.sh handoff <task-id> --from <lane> --to <next-lane> --client codex
 ./scripts/task-harness.sh board
 ```
 
 Use the repository-shared Lake artifact cache for ordinary local builds so same-toolchain worktrees
-share hardlinked build outputs without changing artifact restoration policy:
+share hardlinked build outputs without changing artifact restoration policy (shared hardlinks live
+outside individual checkouts, so per-worktree `status` sizes can overstate reclaimed space on
+retirement):
 
 ```bash
 ./scripts/with-beam-lake-cache lake build

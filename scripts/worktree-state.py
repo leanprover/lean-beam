@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -29,6 +30,31 @@ def git(repo, *args):
 
 def now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def format_age(iso_ts):
+    if not iso_ts:
+        return "-"
+    try:
+        dt = datetime.fromisoformat(iso_ts)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        secs = max(0, int((datetime.now(timezone.utc) - dt).total_seconds()))
+    except ValueError:
+        return "-"
+    if secs < 60:
+        return f"{secs}s"
+    if secs < 3600:
+        return f"{secs // 60}m"
+    if secs < 86400:
+        return f"{secs // 3600}h"
+    return f"{secs // 86400}d"
+
+
+def clamp(text, width):
+    if len(text) <= width:
+        return text
+    return text[: max(1, width - 1)] + "…"
 
 
 def worktrees(repo):
@@ -91,12 +117,48 @@ def unknown_ignored(repo, path):
             and not name.startswith(GENERATED_PREFIXES)]
 
 
-def darwin_process_references(path):
+def self_ancestor_pids():
+    """Return string PIDs of this process and its ancestor chain so removal hooks do not self-block."""
+    pids = set()
+    pid = os.getpid()
+    proc = Path("/proc")
+    ps = shutil.which("ps") if not proc.is_dir() else None
+    for _ in range(64):
+        if pid <= 1 or str(pid) in pids:
+            break
+        pids.add(str(pid))
+        if pid == os.getpid():
+            ppid = os.getppid()
+        elif proc.is_dir():
+            try:
+                stat = (proc / str(pid) / "stat").read_text(encoding="utf-8", errors="replace")
+                rparen = stat.rfind(")")
+                if rparen == -1:
+                    break
+                fields = stat[rparen + 2:].split()
+                ppid = int(fields[1]) if len(fields) > 1 else 0
+            except (OSError, ValueError):
+                break
+        elif ps:
+            try:
+                out = subprocess.check_output([ps, "-o", "ppid=", "-p", str(pid)], text=True).strip()
+                ppid = int(out) if out.isdigit() else 0
+            except (OSError, subprocess.CalledProcessError, ValueError):
+                break
+        else:
+            break
+        pid = ppid
+    return pids
+
+
+def darwin_process_references(path, skip_pids=None):
     """Check cwd, mapped binaries, and argv on macOS using lsof and ps."""
     lsof = shutil.which("lsof")
     ps = shutil.which("ps")
     if not lsof or not ps:
         return [], "unavailable"
+    excluded = set(skip_pids) if skip_pids is not None else self_ancestor_pids()
+    self_pid = str(os.getpid())
     hits = []
     try:
         lsof_proc = subprocess.run(
@@ -108,7 +170,7 @@ def darwin_process_references(path):
         for line in lsof_proc.stdout.splitlines():
             if line.startswith("p"):
                 current_pid = line[1:]
-            elif line.startswith("n") and current_pid:
+            elif line.startswith("n") and current_pid and current_pid not in excluded:
                 candidate = line[1:]
                 if candidate.startswith("/"):
                     try:
@@ -117,16 +179,18 @@ def darwin_process_references(path):
                     except (OSError, ValueError):
                         pass
         ps_proc = subprocess.run(
-            [ps, "-axo", "pid=,command="],
+            [ps, "-axo", "pid=,ppid=,command="],
             capture_output=True, text=True, check=False)
         if ps_proc.returncode != 0 or not ps_proc.stdout.strip():
             return [], "unavailable"
         path_str = str(path)
         for line in ps_proc.stdout.splitlines():
-            parts = line.strip().split(None, 1)
-            if len(parts) != 2:
+            parts = line.strip().split(None, 2)
+            if len(parts) < 3:
                 continue
-            pid, cmdline = parts
+            pid, ppid, cmdline = parts
+            if pid in excluded or ppid == self_pid:
+                continue
             start = 0
             while True:
                 idx = cmdline.find(path_str, start)
@@ -145,13 +209,18 @@ def darwin_process_references(path):
 
 
 def process_references(path):
-    """Best effort: owner release must also settle inaccessible borrowers."""
+    """Best effort: owner release must also settle inaccessible borrowers.
+
+    Excludes this process and its ancestor chain so a harness or WorktreeRemove hook does not
+    block on itself, while still catching sibling shells, MCP servers, and Lean workers.
+    """
+    excluded = self_ancestor_pids()
     proc = Path("/proc")
     if proc.is_dir():
         hits = []
         unreadable = 0
         for process in proc.iterdir():
-            if not process.name.isdigit():
+            if not process.name.isdigit() or process.name in excluded:
                 continue
             for item in [process / "cwd", process / "exe"]:
                 try:
@@ -186,7 +255,7 @@ def process_references(path):
                 unreadable += 1
         return sorted(set(hits)), f"accessible /proc surfaces; {unreadable} unavailable reads"
     if sys.platform == "darwin":
-        return darwin_process_references(path)
+        return darwin_process_references(path, skip_pids=excluded)
     return [], "unavailable"
 
 
@@ -271,9 +340,12 @@ def read_regular_metadata(root_dir, name):
     return data
 
 
-def add_checkpoint_flags(parser):
+def add_claim_identity_flags(parser):
     parser.add_argument("--client", help="Owning client label (e.g. agy, codex, claude, human)")
     parser.add_argument("--session", dest="session_id", help="Client session or conversation identifier")
+
+
+def add_checkpoint_flags(parser):
     parser.add_argument("--pr", help="Associated pull request number or reference")
     parser.add_argument("--summary", help="Short status summary for this lane")
     parser.add_argument("--next", dest="next_step", help="Concrete next action on resume")
@@ -281,11 +353,31 @@ def add_checkpoint_flags(parser):
     parser.add_argument("--clear-blocked", action="store_true", help="Clear any recorded blocker")
 
 
+def clear_lifecycle_markers(state):
+    for key in ("released_head", "retired_at", "retirement"):
+        state.pop(key, None)
+
+
+def set_claim_identity(state, client, session_id, reset_unspecified=False):
+    changed = False
+    if client is not None:
+        state["client"] = client
+        changed = True
+    elif reset_unspecified and "client" in state:
+        state.pop("client", None)
+        changed = True
+    if session_id is not None:
+        state["session_id"] = session_id
+        changed = True
+    elif reset_unspecified and "session_id" in state:
+        state.pop("session_id", None)
+        changed = True
+    return changed
+
+
 def apply_checkpoint_fields(state, args, timestamp):
     changed = False
     for attr, key in [
-        ("client", "client"),
-        ("session_id", "session_id"),
         ("pr", "pr"),
         ("summary", "summary"),
         ("next_step", "next_step"),
@@ -332,25 +424,48 @@ def main():
     parser.add_argument("--worktree-root", type=Path, required=True)
     parser.add_argument("--extra-root", type=Path, action="append", default=[])
     commands = parser.add_subparsers(dest="command", required=True)
-    for command in ["status", "prune-candidates", "board"]:
+
+    for command in ["status", "prune-candidates"]:
         commands.add_parser(command).add_argument("--json", action="store_true")
+    board_cmd = commands.add_parser("board")
+    board_cmd.add_argument("--json", action="store_true")
+    board_cmd.add_argument("--sizes", action="store_true", help="Also walk each worktree to report allocated GiB")
+
     claim_cmd = commands.add_parser("claim")
     claim_cmd.add_argument("name")
     claim_cmd.add_argument("owner")
+    add_claim_identity_flags(claim_cmd)
     add_checkpoint_flags(claim_cmd)
+
+    handoff_cmd = commands.add_parser("handoff")
+    handoff_cmd.add_argument("name")
+    handoff_cmd.add_argument("--from", dest="from_owner", required=True, help="Current lane owner")
+    handoff_cmd.add_argument("--to", dest="to_owner", required=True, help="New lane owner")
+    add_claim_identity_flags(handoff_cmd)
+    add_checkpoint_flags(handoff_cmd)
+
     checkpoint_cmd = commands.add_parser("checkpoint")
     checkpoint_cmd.add_argument("name")
-    checkpoint_cmd.add_argument("--owner", help="Claim or assert lane owner while checkpointing")
+    checkpoint_cmd.add_argument("--owner", help="Assert current active owner or claim an unclaimed lane")
+    add_claim_identity_flags(checkpoint_cmd)
     add_checkpoint_flags(checkpoint_cmd)
+
+    check_resume_cmd = commands.add_parser("check-resume")
+    check_resume_cmd.add_argument("name")
+    check_resume_cmd.add_argument("--owner", help="Caller owner identity attempting to resume")
+
     release_cmd = commands.add_parser("release")
     release_cmd.add_argument("name")
     release_cmd.add_argument("owner")
+
     retire_cmd = commands.add_parser("retire")
     retire_cmd.add_argument("name")
     retire_cmd.add_argument("--apply", action="store_true")
+
     drop_cmd = commands.add_parser("drop")
     drop_cmd.add_argument("name")
     drop_cmd.add_argument("--expected-branch", help="Require this full branch ref under the lock")
+
     args = parser.parse_args()
 
     repo = args.repo_root.resolve()
@@ -369,6 +484,7 @@ def main():
             entries.append((wt_path.parent, wt_path, item))
 
     if args.command in ["status", "prune-candidates", "board"]:
+        compute_sizes = args.command != "board" or args.sizes
         rows = []
         for root_dir, wt_path, item in entries:
             row_error = None
@@ -380,27 +496,30 @@ def main():
             missing = not wt_path.is_dir()
             if missing:
                 changed = False
-                size_bytes = 0
+                size_bytes = 0 if compute_sizes else None
                 row_error = row_error or "worktree directory missing; run git worktree prune"
             else:
                 try:
                     changed = dirty(repo, wt_path)
-                    size_bytes = allocated(wt_path)
+                    size_bytes = allocated(wt_path) if compute_sizes else None
                 except (OSError, subprocess.CalledProcessError) as err:
                     changed = False
-                    size_bytes = 0
+                    size_bytes = 0 if compute_sizes else None
                     row_error = row_error or str(err)
             candidate = (not missing and row_error is None
                          and state.get("state") == "released" and not changed
                          and state.get("released_head") == item["HEAD"])
             if args.command == "prune-candidates" and not candidate:
                 continue
-            rows.append(dict(
+            branch_short = (item.get("branch") or "").removeprefix("refs/heads/") or "detached"
+            ts_for_age = state.get("checkpointed_at") or state.get("updated_at")
+            row = dict(
                 name=wt_path.name,
                 path=str(wt_path),
                 root=str(root_dir),
                 head=item["HEAD"],
                 branch=item.get("branch"),
+                branch_short=branch_short,
                 owner=state.get("owner"),
                 client=state.get("client"),
                 session_id=state.get("session_id"),
@@ -414,34 +533,50 @@ def main():
                 blocked_on=state.get("blocked_on"),
                 updated_at=state.get("updated_at"),
                 checkpointed_at=state.get("checkpointed_at"),
-                allocated_bytes=size_bytes,
+                age=format_age(ts_for_age),
                 retirement_candidate=candidate,
-            ))
+            )
+            if compute_sizes:
+                row["allocated_bytes"] = size_bytes
+            rows.append(row)
         if args.command == "board":
             def board_key(row):
                 has_meta = bool(row["owner"] or row["summary"] or row["next_step"]
                                 or row["blocked_on"] or row["pr"] or row["error"])
                 tier = 0 if (row["state"] == "active" or has_meta) else (1 if row["dirty"] else 2)
-                return (tier, -row["allocated_bytes"], row["name"])
+                return (tier, -(row.get("allocated_bytes") or 0), row["name"])
             rows.sort(key=board_key)
         else:
             rows.sort(key=lambda row: row["allocated_bytes"], reverse=True)
         if args.json:
-            print(json.dumps({
-                "schema_version": 1,
+            payload = {
                 "repo_root": str(repo),
                 "worktree_roots": [str(r) for r in roots],
                 "worktrees": rows,
-                "sizes": "allocated per row; not additive across hardlinks",
-            }, indent=2))
+            }
+            if compute_sizes:
+                payload["sizes"] = "allocated per row; not additive across hardlinks"
+            print(json.dumps(payload, indent=2))
         elif args.command == "board":
-            print("state       dirty pr     client  owner             GiB     worktree")
+            if compute_sizes:
+                print("state       dirty pr     client  owner            age   GiB     worktree")
+            else:
+                print("state       dirty pr     client  owner            age   worktree (branch)")
             for row in rows:
-                print(
-                    f'{row["state"]:11} {str(row["dirty"]):5} {format_pr(row["pr"]):6} '
-                    f'{(row["client"] or "-"):7} {(row["owner"] or "-"):17} '
-                    f'{row["allocated_bytes"] / 2**30:7.2f} {row["name"]}'
-                )
+                owner_col = clamp(row["owner"] or "-", 16)
+                client_col = clamp(row["client"] or "-", 7)
+                if compute_sizes:
+                    print(
+                        f'{row["state"]:11} {str(row["dirty"]):5} {format_pr(row["pr"]):6} '
+                        f'{client_col:7} {owner_col:16} {row["age"]:5} '
+                        f'{(row["allocated_bytes"] or 0) / 2**30:7.2f} {row["name"]}'
+                    )
+                else:
+                    print(
+                        f'{row["state"]:11} {str(row["dirty"]):5} {format_pr(row["pr"]):6} '
+                        f'{client_col:7} {owner_col:16} {row["age"]:5} '
+                        f'{row["name"]} ({row["branch_short"]})'
+                    )
                 details = []
                 if row["error"]:
                     details.append(f'error={row["error"]}')
@@ -454,13 +589,16 @@ def main():
                 if row["blocked_on"]:
                     details.append(f'blocked={row["blocked_on"]}')
                 if details:
+                    details.append(f'path={row["path"]}')
                     print("  " + " | ".join(details))
-            print("Sizes are allocated per row; shared hardlinks make row totals non-additive.")
+            if compute_sizes:
+                print("Sizes are allocated per row; shared hardlinks make row totals non-additive.")
         else:
-            print("GiB     state       dirty owner             worktree")
+            print("GiB     state       dirty owner            worktree")
             for row in rows:
+                owner_col = clamp(row["owner"] or "-", 16)
                 print(f'{row["allocated_bytes"] / 2**30:7.2f} {row["state"]:11} '
-                      f'{str(row["dirty"]):5} {(row["owner"] or "-"):17} {row["name"]}')
+                      f'{str(row["dirty"]):5} {owner_col:16} {row["name"]}')
                 if row["error"]:
                     print(f'  error={row["error"]}')
             print("Sizes are allocated per row; shared hardlinks make row totals non-additive.")
@@ -488,15 +626,42 @@ def main():
         raise ValueError(f"worktree directory missing: {target}; run git worktree prune")
     file = root_dir / "_meta" / (args.name + ".json")
 
+    if args.command == "check-resume":
+        if not file.exists():
+            return
+        with locked_metadata(file):
+            state = read_regular_metadata(root_dir, args.name)
+            if state.get("state") == "active":
+                owner = state.get("owner")
+                if not args.owner or args.owner != owner:
+                    raise ValueError(
+                        f"worktree {args.name} is actively claimed by {owner}; "
+                        f"set BEAM_TASK_OWNER={owner} to resume or use handoff to transfer it")
+                return
+            if state.get("state") in {"released", "retired"}:
+                clear_lifecycle_markers(state)
+                state.pop("owner", None)
+                set_claim_identity(state, None, None, reset_unspecified=True)
+                state["state"] = "unclaimed"
+                current_head, _ = live_worktree_state(repo, target)
+                state["head"] = current_head
+                state["updated_at"] = now()
+                save(file, state)
+        return
+
     with locked_metadata(file):
         state = read_regular_metadata(root_dir, args.name)
         timestamp = now()
         current_head, current_branch = live_worktree_state(repo, target)
         if args.command == "drop":
-            if state.get("state") == "active":
+            cur_state = state.get("state")
+            if cur_state == "active":
                 raise ValueError(
                     f"worktree {args.name} is actively claimed by {state.get('owner')}; "
                     "release it and use retire instead")
+            if cur_state == "released":
+                raise ValueError(
+                    f"worktree {args.name} is released; use retire instead of drop")
             if not current_branch:
                 raise ValueError("retain detached work in a branch before removal")
             if args.expected_branch and current_branch != args.expected_branch:
@@ -509,26 +674,56 @@ def main():
                 stdout=subprocess.DEVNULL)
             return
         if args.command == "claim":
+            was_same_active = (state.get("state") == "active" and state.get("owner") == args.owner)
             if state.get("state") == "active" and state.get("owner") != args.owner:
                 raise ValueError("worktree already has an active owner")
+            clear_lifecycle_markers(state)
             state.update(owner=args.owner, state="active", head=current_head, updated_at=timestamp)
+            set_claim_identity(state, args.client, args.session_id,
+                               reset_unspecified=not was_same_active)
             apply_checkpoint_fields(state, args, timestamp)
             save(file, state)
             print(f"Claimed {args.name} for {args.owner}")
             return
+        if args.command == "handoff":
+            if state.get("state") != "active" or state.get("owner") != args.from_owner:
+                raise ValueError(
+                    f"handoff requires {args.name} to be actively claimed by {args.from_owner}")
+            clear_lifecycle_markers(state)
+            state.update(owner=args.to_owner, state="active", head=current_head, updated_at=timestamp)
+            set_claim_identity(state, args.client, args.session_id, reset_unspecified=True)
+            apply_checkpoint_fields(state, args, timestamp)
+            save(file, state)
+            print(f"Handed off {args.name} from {args.from_owner} to {args.to_owner}")
+            return
         if args.command == "checkpoint":
-            if args.owner:
-                if state.get("state") == "active" and state.get("owner") not in {None, args.owner}:
-                    raise ValueError("worktree already has an active owner")
-                state["owner"] = args.owner
-                if state.get("state") in {None, "unclaimed"}:
+            if state.get("state") == "active":
+                owner = state.get("owner")
+                if not args.owner or args.owner != owner:
+                    raise ValueError(
+                        f"worktree {args.name} is actively claimed by {owner}; "
+                        f"pass --owner {owner} to update or use handoff to transfer it")
+                id_changed = set_claim_identity(state, args.client, args.session_id,
+                                                reset_unspecified=False)
+            else:
+                clear_lifecycle_markers(state)
+                if args.owner:
+                    state["owner"] = args.owner
                     state["state"] = "active"
-            state["head"] = current_head
-            state["updated_at"] = timestamp
-            if not apply_checkpoint_fields(state, args, timestamp) and not args.owner:
+                    id_changed = set_claim_identity(state, args.client, args.session_id,
+                                                    reset_unspecified=True)
+                else:
+                    state["state"] = "unclaimed"
+                    state.pop("owner", None)
+                    id_changed = set_claim_identity(state, args.client, args.session_id,
+                                                    reset_unspecified=False)
+            cp_changed = apply_checkpoint_fields(state, args, timestamp)
+            if not (id_changed or cp_changed or args.owner):
                 raise ValueError(
                     "checkpoint requires at least one metadata flag "
                     "(--owner, --client, --session, --pr, --summary, --next, --blocked, or --clear-blocked)")
+            state["head"] = current_head
+            state["updated_at"] = timestamp
             save(file, state)
             print(f"Checkpointed {args.name}")
             return
@@ -570,6 +765,8 @@ def main():
 
 
 if __name__ == "__main__":
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_DFL)
     try:
         main()
     except (ValueError, OSError, subprocess.CalledProcessError) as error:

@@ -104,8 +104,9 @@ class WorktreeLifecycle(unittest.TestCase):
                   "--pr", "460", "--summary", "default core toolset",
                   "--next", "mark ready for review", "--blocked", "waiting on icon")
         board = json.loads(self.tool("board", "--json").stdout)
-        self.assertEqual(board["schema_version"], 1)
+        self.assertNotIn("schema_version", board)
         row = board["worktrees"][0]
+        self.assertNotIn("allocated_bytes", row)
         self.assertEqual(row["owner"], "lane-a")
         self.assertEqual(row["client"], "agy")
         self.assertEqual(row["session_id"], "conv-42")
@@ -113,16 +114,42 @@ class WorktreeLifecycle(unittest.TestCase):
         self.assertEqual(row["summary"], "default core toolset")
         self.assertEqual(row["next_step"], "mark ready for review")
         self.assertEqual(row["blocked_on"], "waiting on icon")
+        self.assertNotEqual(row["age"], "-")
+        board_sized = json.loads(self.tool("board", "--json", "--sizes").stdout)
+        self.assertIn("allocated_bytes", board_sized["worktrees"][0])
         text_board = self.tool("board").stdout
         self.assertIn("#460", text_board)
         self.assertIn("blocked=waiting on icon", text_board)
-        # Clear blocker and update next_step via checkpoint.
-        self.tool("checkpoint", "task", "--clear-blocked", "--next", "merge after review")
+        # Ownerless or mismatched checkpoint on an active lane is rejected.
+        self.tool("checkpoint", "task", "--clear-blocked", "--next", "hijack", success=False)
+        self.tool("checkpoint", "task", "--owner", "lane-b", "--summary", "hijack", success=False)
+        # Matching owner updates checkpoint cleanly.
+        self.tool("checkpoint", "task", "--owner", "lane-a", "--clear-blocked",
+                  "--next", "merge after review")
         board2 = json.loads(self.tool("board", "--json").stdout)
         self.assertIsNone(board2["worktrees"][0]["blocked_on"])
         self.assertEqual(board2["worktrees"][0]["next_step"], "merge after review")
-        # Conflicting owner on checkpoint is rejected.
-        self.tool("checkpoint", "task", "--owner", "lane-b", "--summary", "hijack", success=False)
+        # Dirty handoff transfers active lane without touching git state and resets stale session_id.
+        (self.target / "tracked.txt").write_text("dirty wip\n")
+        self.tool("handoff", "task", "--from", "lane-b", "--to", "lane-c", success=False)
+        self.tool("handoff", "task", "--from", "lane-a", "--to", "lane-b", "--client", "codex",
+                  "--summary", "handed off dirty work")
+        board3 = json.loads(self.tool("board", "--json").stdout)
+        self.assertEqual(board3["worktrees"][0]["owner"], "lane-b")
+        self.assertEqual(board3["worktrees"][0]["client"], "codex")
+        self.assertIsNone(board3["worktrees"][0]["session_id"])
+        self.assertTrue(board3["worktrees"][0]["dirty"])
+        self.assertEqual((self.target / "tracked.txt").read_text(), "dirty wip\n")
+        self.git("-C", str(self.target), "restore", "tracked.txt")
+        # Re-claiming a released lane resets stale client/session/released_head metadata.
+        self.tool("release", "task", "lane-b")
+        self.tool("claim", "task", "lane-c")
+        state = json.loads((self.root / "_meta/task.json").read_text())
+        self.assertEqual(state["state"], "active")
+        self.assertEqual(state["owner"], "lane-c")
+        self.assertNotIn("client", state)
+        self.assertNotIn("session_id", state)
+        self.assertNotIn("released_head", state)
         # Checkpoint without any metadata flag fails.
         self.tool("checkpoint", "task", success=False)
 
@@ -174,17 +201,31 @@ class WorktreeLifecycle(unittest.TestCase):
             by_name2 = {row["name"]: row for row in board2["worktrees"]}
             self.assertIn("symlinked ownership metadata", by_name2["gone"]["error"])
 
-    def test_drop_blocks_claimed_lane_and_ignored_evidence(self):
+    def test_drop_blocks_claimed_released_and_ignored_evidence(self):
         self.tool("claim", "task", "lane-a")
         err = self.tool("drop", "task", success=False)
         self.assertIn("actively claimed", err.stderr)
         self.tool("release", "task", "lane-a")
+        err_rel = self.tool("drop", "task", success=False)
+        self.assertIn("use retire instead of drop", err_rel.stderr)
+        # Check-resume clears released state back to unclaimed, then ignored evidence still blocks drop.
+        self.tool("check-resume", "task")
         evidence = self.target / ".beam/result.json"
         evidence.parent.mkdir(parents=True)
         evidence.write_text('{"keep": true}')
         err2 = self.tool("drop", "task", success=False)
         self.assertIn("archive ignored source/evidence", err2.stderr)
         self.assertTrue(evidence.exists())
+
+    @unittest.skipUnless(Path("/proc").exists(), "Linux process-reference check")
+    def test_self_ancestor_cwd_does_not_block_drop_while_sibling_does(self):
+        # Running drop from inside the worktree itself (as a WorktreeRemove hook may) must not self-block.
+        res = subprocess.run(
+            [sys.executable, str(HELPER), "--repo-root", str(self.repo),
+             "--worktree-root", str(self.root), "drop", "task"],
+            cwd=self.target, capture_output=True, text=True)
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        self.assertFalse(self.target.exists())
 
     def test_non_object_metadata_is_reported_per_row_and_darwin_guard_handles_spaces_and_lsof_error(self):
         meta_dir = self.root / "_meta"
@@ -202,7 +243,7 @@ class WorktreeLifecycle(unittest.TestCase):
         fake_fail_lsof = subprocess.CompletedProcess([], 1, stdout="", stderr="denied")
         fake_empty_ps = subprocess.CompletedProcess([], 0, stdout="", stderr="sysctl error")
         fake_ps = subprocess.CompletedProcess(
-            [], 0, stdout=f"456 python3 {self.target}/script.py\n", stderr="")
+            [], 0, stdout=f"456 1 python3 {self.target}/script.py\n789 1 python3 {self.target}/ignored.py\n", stderr="")
         with mock.patch.object(mod.shutil, "which", return_value="/usr/bin/fake"):
             with mock.patch.object(mod.subprocess, "run", side_effect=[fake_fail_lsof]):
                 _, scope = mod.darwin_process_references(self.target)
@@ -211,8 +252,8 @@ class WorktreeLifecycle(unittest.TestCase):
                 _, scope = mod.darwin_process_references(self.target)
                 self.assertEqual(scope, "unavailable")
             with mock.patch.object(mod.subprocess, "run", side_effect=[fake_ok_lsof, fake_ps]):
-                hits, scope = mod.darwin_process_references(self.target)
-                self.assertIn("pid 456 argv", hits)
+                hits, scope = mod.darwin_process_references(self.target, skip_pids={"789"})
+                self.assertEqual(hits, ["pid 456 argv"])
                 self.assertNotEqual(scope, "unavailable")
         # drop under lock must refuse detached HEAD or mismatched expected branch.
         self.tool("drop", "task", "--expected-branch", "refs/heads/task/other", success=False)
