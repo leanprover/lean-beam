@@ -87,7 +87,13 @@ sanitize_task_id() {
   local task_id="$1"
   local slug
   slug="$(printf '%s' "${task_id}" | tr '/[:space:]' '-' | tr -cd '[:alnum:]._-')"
-  [[ "${slug}" == *[[:alnum:]]* ]] || die "task id must contain at least one alphanumeric character"
+  case "${slug}" in
+    [[:alnum:]]*)
+      ;;
+    *)
+      die "task id must start with an alphanumeric character"
+      ;;
+  esac
   printf '%s\n' "${slug}"
 }
 
@@ -104,7 +110,7 @@ realpath_of() {
 }
 
 ensure_safe_worktree_root() {
-  local resolved_root resolved_repo
+  local resolved_root resolved_repo worktrees
   [[ -n "${WORKTREE_ROOT}" ]] || die "BEAM_TASK_WORKTREE_ROOT must not be empty"
   case "${WORKTREE_ROOT}" in
     /*)
@@ -118,13 +124,41 @@ ensure_safe_worktree_root() {
   [[ "${resolved_root}" != "/" ]] || die "BEAM_TASK_WORKTREE_ROOT must not be /"
   [[ "${resolved_root}" != "${resolved_repo}" ]] || die \
     "BEAM_TASK_WORKTREE_ROOT must not be the primary checkout: ${resolved_root}"
-  python3 - "$resolved_repo" "$resolved_root" <<'PY' >/dev/null || \
-    die "BEAM_TASK_WORKTREE_ROOT must be inside the primary checkout: ${resolved_root}"
+  worktrees="$(git -C "${REPO_ROOT}" worktree list --porcelain)"
+  printf '%s\n' "${worktrees}" | python3 -c '
 import os, sys
 repo, root = sys.argv[1:]
 if os.path.commonpath([repo, root]) != repo:
     raise SystemExit(1)
-PY
+for line in sys.stdin:
+    if not line.startswith("worktree "):
+        continue
+    wt = os.path.realpath(line[len("worktree "):].strip())
+    if wt == repo:
+        continue
+    if os.path.commonpath([wt, root]) == wt:
+        raise SystemExit(1)
+' "${resolved_repo}" "${resolved_root}" || die \
+    "BEAM_TASK_WORKTREE_ROOT must be inside the primary checkout and outside any task worktree: ${resolved_root}"
+  WORKTREE_ROOT="${resolved_root}"
+}
+
+ensure_no_nested_worktree() {
+  local target resolved_target worktrees
+  target="$1"
+  resolved_target="$(realpath_of "${target}")"
+  worktrees="$(git -C "${REPO_ROOT}" worktree list --porcelain)"
+  printf '%s\n' "${worktrees}" | python3 -c '
+import os, sys
+target = sys.argv[1]
+for line in sys.stdin:
+    if not line.startswith("worktree "):
+        continue
+    wt = os.path.realpath(line[len("worktree "):].strip())
+    if wt != target and os.path.commonpath([target, wt]) == target:
+        raise SystemExit(1)
+' "${resolved_target}" || die \
+    "refusing to remove ${target}: another registered worktree lies inside it"
 }
 
 ensure_managed_worktree_path() {
@@ -226,9 +260,9 @@ start_task() {
   local slug branch path
   slug="$(sanitize_task_id "${task_id}")"
   branch="$(branch_name_for "${slug}")"
-  path="$(worktree_path_for "${slug}")"
 
   ensure_worktree_root
+  path="$(worktree_path_for "${slug}")"
   ensure_managed_worktree_path "${path}"
   if [[ "${resume}" == "1" && -n "${base_ref}" ]]; then
     die "--resume reuses an existing task; it cannot be combined with a base-ref"
@@ -282,7 +316,7 @@ adopt_task() {
   fi
   [[ -z "${current_branch}" ]] || die \
     "${path} already has branch ${current_branch} checked out; adopt needs a detached HEAD"
-  status="$(git -C "${path}" status --porcelain)" || die "could not read the status of ${path}"
+  status="$(git -C "${path}" status --porcelain --untracked-files=normal)" || die "could not read the status of ${path}"
   [[ -z "${status}" ]] || die \
     "${path} has uncommitted or untracked changes; adopt needs a clean checkout"
   ! branch_exists "${branch}" || die \
@@ -302,16 +336,18 @@ drop_task() {
   local slug branch path
   slug="$(sanitize_task_id "${task_id}")"
   branch="$(branch_name_for "${slug}")"
-  path="$(worktree_path_for "${slug}")"
 
   ensure_worktree_root
+  path="$(worktree_path_for "${slug}")"
   ensure_managed_worktree_path "${path}"
   [[ -d "${path}" ]] || die \
     "unknown worktree path: ${path}; if its directory was deleted by hand, run git worktree prune"
   ensure_task_worktree "${path}" "${branch}"
-  # Git refuses uncommitted or untracked changes. Keeping the branch also preserves commits
-  # made after our identity check; there is no separate branch-deletion decision to race.
-  git -C "${REPO_ROOT}" worktree remove "${path}" >/dev/null || die \
+  ensure_no_nested_worktree "${path}"
+  # Git refuses uncommitted or untracked changes. Force normal untracked-file detection so
+  # status.showUntrackedFiles=no cannot hide untracked work. Keeping the branch also preserves
+  # commits made after our identity check; there is no separate branch-deletion decision to race.
+  git -C "${REPO_ROOT}" -c status.showUntrackedFiles=normal worktree remove "${path}" >/dev/null || die \
     "could not remove ${path}; see the git error above"
   printf 'removed task worktree: %s\nretained branch: %s\n' "${path}" "${branch}" >&2
 }
@@ -357,6 +393,7 @@ claude_worktree_create() {
   local name slug resume="0"
   name="$(hook_input_field name)"
   slug="$(sanitize_task_id "${name}")"
+  ensure_safe_worktree_root
   # The hook runs when Claude Code asks for this name, so an existing task is resumed.
   if [[ -e "$(worktree_path_for "${slug}")" ]] || branch_exists "$(branch_name_for "${slug}")"; then
     resume="1"
@@ -366,13 +403,18 @@ claude_worktree_create() {
 
 # Claude Code keeps the worktree when this exits non-zero and the directory still exists.
 claude_worktree_remove() {
-  local path resolved_root resolved_path
+  local path raw_base resolved_root resolved_path base
   path="$(hook_input_field worktree_path)"
+  ensure_safe_worktree_root
   resolved_root="$(realpath_of "${WORKTREE_ROOT}")"
   resolved_path="$(realpath_of "${path}")"
   [[ "$(dirname "${resolved_path}")" == "${resolved_root}" ]] || die \
     "refusing to remove ${path}: it is not a task worktree under ${WORKTREE_ROOT}"
-  drop_task "$(basename "${resolved_path}")"
+  raw_base="$(basename "${path%/}")"
+  base="$(basename "${resolved_path}")"
+  [[ "${raw_base}" == "${base}" && "${base}" == "$(sanitize_task_id "${base}")" ]] || die \
+    "refusing to remove ${path}: worktree path does not match a managed task id"
+  drop_task "${base}"
 }
 
 # Parses `[--resume] <task-id> [base-ref]` into TASK_ID, BASE_REF, and RESUME.

@@ -211,10 +211,22 @@ real_git="$(command -v git)"
 cat > "$race_bin/git" <<'SH'
 #!/usr/bin/env bash
 set -euo pipefail
-if [[ "${3:-}" == "worktree" && "${4:-}" == "remove" ]]; then
-  printf 'late unpushed work\n' >> "$5/README"
-  "$HARNESS_REAL_GIT" -C "$5" commit --quiet -am "late unpushed work"
-  "$HARNESS_REAL_GIT" -C "$5" rev-parse HEAD > "$HARNESS_RACE_ROOT/late-commit"
+prev=""
+target=""
+for arg in "$@"; do
+  if [[ "$prev" == "worktree:remove" ]]; then
+    target="$arg"
+    break
+  elif [[ "$prev" == "worktree" && "$arg" == "remove" ]]; then
+    prev="worktree:remove"
+  else
+    prev="$arg"
+  fi
+done
+if [[ -n "$target" ]]; then
+  printf 'late unpushed work\n' >> "$target/README"
+  "$HARNESS_REAL_GIT" -C "$target" commit --quiet -am "late unpushed work"
+  "$HARNESS_REAL_GIT" -C "$target" rev-parse HEAD > "$HARNESS_RACE_ROOT/late-commit"
 fi
 exec "$HARNESS_REAL_GIT" "$@"
 SH
@@ -236,6 +248,17 @@ printf 'untracked\n' > "$default_root/fresh/untracked"
 expect_harness_fails_with drop-untracked "contains modified or untracked files" drop fresh
 assert_file "$default_root/fresh/untracked"
 expect_branch task/fresh
+
+# status.showUntrackedFiles=no must not let drop or adopt ignore untracked files.
+git -C "$repo" config status.showUntrackedFiles no
+expect_harness_fails_with drop-untracked-config "contains modified or untracked files" drop fresh
+assert_file "$default_root/fresh/untracked"
+dirty_config_external="$fixture_root/dirty-config-external"
+git -C "$repo" worktree add --quiet --detach "$dirty_config_external" main
+printf 'hidden-untracked\n' > "$dirty_config_external/hidden"
+HARNESS_CWD="$dirty_config_external" expect_harness_fails_with adopt-untracked-config \
+  "adopt needs a clean checkout" adopt hidden-config
+git -C "$repo" config --unset status.showUntrackedFiles
 
 # A task directory deleted by hand is reported with the git command that cleans it up.
 expect_harness_ok removed-dir start removed-dir
@@ -386,14 +409,42 @@ mkdir -p "$repo/.codex-worktrees/lean-beam/legacy-lane"
 expect_harness_fails_with legacy-collision "legacy worktree already exists at" start legacy-lane
 assert_not_exists "$default_root/legacy-lane"
 
-# BEAM_TASK_WORKTREE_ROOT overrides the default root inside the primary checkout.
+# WorktreeRemove refuses paths whose raw basename would sanitize into a different sibling checkout.
+expect_harness_ok hook-sibling start hook-target main
+mkdir -p "$default_root/hook target"
+printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s"}\n' "$default_root/hook target" > "$tmp_root/remove-space.json"
+HARNESS_STDIN="$tmp_root/remove-space.json" expect_harness_fails_with hook-remove-space \
+  "does not match a managed task id" hook claude-worktree-remove
+assert_file "$default_root/hook-target/README"
+rmdir "$default_root/hook target"
+expect_harness_ok drop-hook-sibling drop hook-target
+
+# BEAM_TASK_WORKTREE_ROOT overrides the default root inside the primary checkout and canonicalizes symlinks.
 override_root="$repo/.worktrees-override"
 BEAM_TASK_WORKTREE_ROOT="$override_root" expect_harness_ok override start override-task
 expect_stdout_path override "$override_root/override-task"
+mkdir -p "$repo/.worktrees-real"
+ln -s .worktrees-real "$repo/.worktrees-alias"
+printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"alias-task"}\n' "$repo" > "$tmp_root/create-alias.json"
+BEAM_TASK_WORKTREE_ROOT="$repo/.worktrees-alias" HARNESS_STDIN="$tmp_root/create-alias.json" \
+  expect_harness_ok hook-alias hook claude-worktree-create
+expect_stdout_path hook-alias "$repo/.worktrees-real/alias-task"
 
-# Unsafe task ids and worktree roots are rejected.
-expect_harness_fails_with dot-task-id "must contain at least one alphanumeric character" start .
-expect_harness_fails_with dotdot-task-id "must contain at least one alphanumeric character" start ..
+# Nested worktree roots and dropping a parent containing a nested worktree are refused.
+BEAM_TASK_WORKTREE_ROOT="$default_root/nested/.nested-root" expect_harness_fails_with nested-root \
+  "outside any task worktree" start nested-child
+expect_harness_ok parent-wt start parent-wt main
+git -C "$repo" worktree add --quiet --detach "$default_root/parent-wt/.worktrees/child" main
+expect_harness_fails_with drop-parent-nested "another registered worktree lies inside it" drop parent-wt
+assert_file "$default_root/parent-wt/.worktrees/child/README"
+git -C "$repo" worktree remove "$default_root/parent-wt/.worktrees/child"
+rmdir "$default_root/parent-wt/.worktrees"
+expect_harness_ok drop-parent-clean drop parent-wt
+
+# Unsafe/reserved task ids and worktree roots are rejected.
+expect_harness_fails_with dot-task-id "must start with an alphanumeric character" start .
+expect_harness_fails_with dotdot-task-id "must start with an alphanumeric character" start ..
+expect_harness_fails_with cache-task-id "must start with an alphanumeric character" start _lake-artifact-cache
 BEAM_TASK_WORKTREE_ROOT="/" expect_harness_fails_with unsafe-root \
   "BEAM_TASK_WORKTREE_ROOT must not be /" start unsafe-root
 BEAM_TASK_WORKTREE_ROOT="$tmp_root/outside-repo" expect_harness_fails_with outside-root \
