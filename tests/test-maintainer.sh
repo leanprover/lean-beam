@@ -12,6 +12,6 @@ python3 tests/test-extended-ci.py
 python3 tests/test-toolchain-compat-owner.py
 
 bash tests/test-task-harness.sh
-python3 tests/test-worktree-state.py
+python3 tests/test-beam-lake-cache.py
 
 bash tests/test-validate-defensive.sh

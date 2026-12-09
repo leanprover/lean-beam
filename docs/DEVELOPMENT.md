@@ -56,25 +56,12 @@ Start from the repo root and prefer dedicated worktrees for new tasks:
 ```
 
 That keeps new work off the primary checkout across Antigravity, Claude Code, Codex, and human
-sessions. By default, the harness uses `.worktrees` inside the primary checkout (and also surfaces
-legacy `.codex-worktrees/lean-beam` worktrees in `status`, `board`, `claim`, `checkpoint`,
-`release`, and `retire`) rather than `/tmp` or a home-global worktree root. Claude Code's
-`.claude/settings.json` hooks route built-in worktree creation and removal through the same script.
-
-Record durable multi-agent handoff state before pauses or reboots, transfer unfinished dirty lanes
-explicitly with `handoff`, and inspect all lanes in one command (`board` skips disk-size walks
-unless `--sizes` is passed; `status` reports non-additive hardlink-aware sizes):
-
-```bash
-./scripts/task-harness.sh checkpoint <task-id> --owner <lane> --client agy --pr <num> --summary "..." --next "..."
-./scripts/task-harness.sh handoff <task-id> --from <lane> --to <next-lane> --client codex
-./scripts/task-harness.sh board
-```
+sessions. By default, the harness uses `.worktrees` inside the primary checkout rather than `/tmp`
+or a home-global worktree root. Claude Code's `.claude/settings.json` hooks route built-in worktree
+creation and removal through the same script.
 
 Use the repository-shared Lake artifact cache for ordinary local builds so same-toolchain worktrees
-share hardlinked build outputs without changing artifact restoration policy (shared hardlinks live
-outside individual checkouts, so per-worktree `status` sizes can overstate reclaimed space on
-retirement):
+share hardlinked build outputs without changing artifact restoration policy:
 
 ```bash
 ./scripts/with-beam-lake-cache lake build
@@ -82,8 +69,7 @@ retirement):
 
 Important local scripts:
 
-- `scripts/task-harness.sh`: start, adopt, checkpoint, inspect, and retire dedicated task worktrees
-- `scripts/worktree-state.py`: ownership ledger, lane board, and branch-preserving retirement checks
+- `scripts/task-harness.sh`: start, adopt, inspect, and drop dedicated task worktrees
 - `scripts/with-beam-lake-cache`: share Lake artifact caches across same-toolchain worktrees
 - `scripts/validate-defensive.sh`: slower guarded validation in a cloned `/tmp` sandbox
 - `scripts/lean-beam`: installed wrapper entry point
@@ -91,8 +77,8 @@ Important local scripts:
 Preferred maintainer entrypoints:
 
 - new task: `./scripts/task-harness.sh start <task-id>` (or `start --resume <task-id>`)
-- inspect active lanes / disk usage: `./scripts/task-harness.sh board` or `./scripts/task-harness.sh status`
-- settle and retire a clean worktree (preserving its branch): `release <task-id> <owner>`, then `retire <task-id>` and `retire <task-id> --apply`
+- inspect worktrees: `./scripts/task-harness.sh list` or `./scripts/task-harness.sh check`
+- remove a clean finished worktree (preserving its branch): `./scripts/task-harness.sh drop <task-id>`
 - risky wrapper/install validation: `bash scripts/validate-defensive.sh`
 - public workflow checks: `lean-beam` and the skill docs
 - sandboxed repeated wrapper probes: `lean-beam serve`, then interrupt that foreground
@@ -144,7 +130,7 @@ include those files when reporting installation size.
 - `AGENTS.md` carries repo-specific agent instructions
 - this document is for maintainers working locally, whether the operator is a human or an AI; do not
   use it as a second source of truth for user-visible setup, status, or protocol behavior
-- the Codex harness scripts are maintainer tools, not public product surface
+- the task harness scripts are maintainer tools, not public product surface
 
 ## Change Discipline
 

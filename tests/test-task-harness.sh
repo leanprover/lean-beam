@@ -23,7 +23,7 @@ trap cleanup EXIT
 
 # The harness runs against a throwaway repository with a local bare origin, so the test never
 # creates worktrees or branches in the checkout under test and does not depend on network access.
-unset BEAM_TASK_WORKTREE_ROOT BEAM_TASK_ALLOW_PRIMARY BEAM_TASK_OWNER BEAM_TASK_CLIENT BEAM_TASK_SESSION GIT_SSH_COMMAND GIT_SSH
+unset BEAM_TASK_WORKTREE_ROOT BEAM_TASK_ALLOW_PRIMARY GIT_SSH_COMMAND GIT_SSH
 export GIT_CONFIG_GLOBAL="$tmp_root/gitconfig"
 export GIT_CONFIG_NOSYSTEM=1
 git config --global user.name "Beam Harness Test"
@@ -38,7 +38,7 @@ upstream_clone="$fixture_root/upstream-clone"
 git init --quiet --bare "$origin"
 git init --quiet "$repo"
 mkdir -p "$repo/scripts"
-cp "$source_root/scripts/task-harness.sh" "$source_root/scripts/worktree-state.py" "$repo/scripts/"
+cp "$source_root/scripts/task-harness.sh" "$repo/scripts/"
 printf 'fixture\n' > "$repo/README"
 # Mirror the repository's ignore rule for the task worktree root.
 printf '/.worktrees/\n' > "$repo/.gitignore"
@@ -229,11 +229,11 @@ expect_same_commit "late work retained" refs/heads/task/race "$(cat "$tmp_root/l
 expect_harness_fails_with drop-force "usage: ./scripts/task-harness.sh drop <task-id>" drop --force fresh
 assert_file "$default_root/fresh/README"
 printf 'uncommitted\n' >> "$default_root/explicit-base/README"
-expect_harness_fails_with drop-dirty "dirty worktree" drop explicit-base
+expect_harness_fails_with drop-dirty "contains modified or untracked files" drop explicit-base
 assert_file "$default_root/explicit-base/README"
 expect_branch task/explicit-base
 printf 'untracked\n' > "$default_root/fresh/untracked"
-expect_harness_fails_with drop-untracked "dirty worktree" drop fresh
+expect_harness_fails_with drop-untracked "contains modified or untracked files" drop fresh
 assert_file "$default_root/fresh/untracked"
 expect_branch task/fresh
 
@@ -334,16 +334,11 @@ printf 'stray\n' > "$dirty_external/stray"
 HARNESS_CWD="$dirty_external" expect_harness_fails_with adopt-dirty "adopt needs a clean checkout" adopt dirty
 HARNESS_CWD="$tmp_root" expect_harness_fails_with adopt-outside "run adopt from inside a worktree" adopt outside
 
-# The Claude Code WorktreeCreate hook starts a task from the hook name, records session_id without
-# auto-claiming even when BEAM_TASK_OWNER is set, and prints only its path.
-printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"bold-oak-a3f2","session_id":"claude-sess-99"}\n' "$repo" > "$tmp_root/create.json"
-BEAM_TASK_OWNER="ambient-owner" HARNESS_STDIN="$tmp_root/create.json" expect_harness_ok hook-create hook claude-worktree-create
+# The Claude Code WorktreeCreate hook starts a task from the hook name and prints only its path.
+printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"bold-oak-a3f2"}\n' "$repo" > "$tmp_root/create.json"
+HARNESS_STDIN="$tmp_root/create.json" expect_harness_ok hook-create hook claude-worktree-create
 expect_stdout_path hook-create "$default_root/bold-oak-a3f2"
 expect_same_commit "hook task" task/bold-oak-a3f2 "$upstream_head"
-expect_harness_ok hook-board board --json
-assert_contains_literal "$tmp_root/hook-board.out" '"session_id": "claude-sess-99"'
-assert_contains_literal "$tmp_root/hook-board.out" '"client": "claude"'
-assert_not_contains "$tmp_root/hook-board.out" '"ambient-owner"'
 # Asking for the same name again resumes the task instead of failing.
 HARNESS_STDIN="$tmp_root/create.json" expect_harness_ok hook-create-again hook claude-worktree-create
 expect_stdout_path hook-create-again "$default_root/bold-oak-a3f2"
@@ -356,7 +351,7 @@ commit_in "$default_root/bold-oak-a3f2" "hook task work"
 printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s"}\n' "$default_root/bold-oak-a3f2" > "$tmp_root/remove.json"
 printf 'uncommitted\n' >> "$default_root/bold-oak-a3f2/README"
 HARNESS_STDIN="$tmp_root/remove.json" expect_harness_fails_with hook-remove-dirty \
-  "dirty worktree" hook claude-worktree-remove
+  "contains modified or untracked files" hook claude-worktree-remove
 assert_file "$default_root/bold-oak-a3f2/README"
 printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s"}\n' "$external" > "$tmp_root/remove-external.json"
 HARNESS_STDIN="$tmp_root/remove-external.json" expect_harness_fails_with hook-remove-external \
@@ -386,56 +381,19 @@ HARNESS_CWD="$unrelated_repo" BEAM_TASK_ALLOW_PRIMARY=1 \
 HARNESS_CWD="$tmp_root" expect_harness_fails_with check-outside "run check from inside a git worktree" check
 HARNESS_CWD="$external" expect_harness_ok check-adopted check
 
+# start refuses creating a duplicate checkout when a legacy .codex-worktrees/lean-beam task exists.
+mkdir -p "$repo/.codex-worktrees/lean-beam/legacy-lane"
+expect_harness_fails_with legacy-collision "legacy worktree already exists at" start legacy-lane
+assert_not_exists "$default_root/legacy-lane"
+
 # BEAM_TASK_WORKTREE_ROOT overrides the default root inside the primary checkout.
 override_root="$repo/.worktrees-override"
 BEAM_TASK_WORKTREE_ROOT="$override_root" expect_harness_ok override start override-task
 expect_stdout_path override "$override_root/override-task"
 
-# Lifecycle commands work end-to-end through task-harness.sh, including lane checkpoints, handoff, and board.
-expect_harness_ok claim-nested claim nested coord --client agy --session s1 --pr 460 --summary "harness lane" --next "run CI"
-expect_harness_fails_with checkpoint-ownerless "actively claimed by coord" checkpoint nested --blocked "hijack"
-expect_harness_ok checkpoint-nested checkpoint nested --owner coord --blocked "waiting on review"
-expect_harness_fails_with resume-anon "actively claimed by coord" start --resume nested
-BEAM_TASK_OWNER="other" expect_harness_fails_with resume-other "actively claimed by coord" start --resume nested
-BEAM_TASK_OWNER="coord" expect_harness_ok resume-owner start --resume nested
-printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"nested","session_id":"claude-hijack"}\n' "$repo" > "$tmp_root/create-claimed.json"
-HARNESS_STDIN="$tmp_root/create-claimed.json" expect_harness_fails_with hook-create-claimed \
-  "actively claimed by coord" hook claude-worktree-create
-printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"nested","session_id":"claude-resumed-2"}\n' "$repo" > "$tmp_root/create-claimed-match.json"
-BEAM_TASK_OWNER="coord" HARNESS_STDIN="$tmp_root/create-claimed-match.json" expect_harness_ok hook-create-claimed-match \
-  hook claude-worktree-create
-expect_harness_ok board-resumed-session board --json
-assert_contains_literal "$tmp_root/board-resumed-session.out" '"session_id": "claude-resumed-2"'
-expect_harness_fails_with drop-claimed "actively claimed" drop nested
-assert_file "$default_root/nested/README"
-# Dirty handoff transfers active ownership cleanly without touching git state.
-printf 'wip\n' >> "$default_root/nested/README"
-expect_harness_ok handoff-nested handoff nested --from coord --to codex-lane --client codex --session c2 --clear-blocked
-expect_harness_ok board-json board --json
-assert_contains_literal "$tmp_root/board-json.out" '"owner": "codex-lane"'
-assert_contains_literal "$tmp_root/board-json.out" '"session_id": "c2"'
-assert_not_contains "$tmp_root/board-json.out" '"schema_version"'
-assert_not_contains "$tmp_root/board-json.out" '"allocated_bytes"'
-git -C "$default_root/nested" checkout --quiet -- README
-expect_harness_ok release-nested release nested codex-lane
-expect_harness_fails_with drop-released "is released; use retire instead of drop" drop nested
-expect_harness_ok retire-nested retire nested --apply
-assert_not_exists "$default_root/nested"
-expect_branch task/nested
-
-# WorktreeRemove hook refuses unknown ignored evidence just like retire.
-mkdir -p "$default_root/bold-oak-a3f2/.beam"
-printf '{"keep":true}\n' > "$default_root/bold-oak-a3f2/.beam/result.json"
-printf '/.beam/\n' >> "$repo/.gitignore"
-git -C "$repo" commit --quiet -am "ignore .beam"
-printf '/.beam/\n' >> "$default_root/bold-oak-a3f2/.gitignore"
-git -C "$default_root/bold-oak-a3f2" commit --quiet -am "ignore .beam in task"
-HARNESS_STDIN="$tmp_root/remove.json" expect_harness_fails_with hook-remove-ignored \
-  "archive ignored source/evidence" hook claude-worktree-remove
-assert_file "$default_root/bold-oak-a3f2/.beam/result.json"
-rm -rf -- "$default_root/bold-oak-a3f2/.beam"
-
-# Unsafe worktree roots are rejected.
+# Unsafe task ids and worktree roots are rejected.
+expect_harness_fails_with dot-task-id "must contain at least one alphanumeric character" start .
+expect_harness_fails_with dotdot-task-id "must contain at least one alphanumeric character" start ..
 BEAM_TASK_WORKTREE_ROOT="/" expect_harness_fails_with unsafe-root \
   "BEAM_TASK_WORKTREE_ROOT must not be /" start unsafe-root
 BEAM_TASK_WORKTREE_ROOT="$tmp_root/outside-repo" expect_harness_fails_with outside-root \

@@ -76,7 +76,7 @@ jobs:
         if: ${{ !cancelled() && steps.lean_setup.outcome == 'success' }}
         run: |
           /bin/bash tests/test-task-harness.sh
-          python3 tests/test-worktree-state.py
+          python3 tests/test-beam-lake-cache.py
 
       - name: Beam Fast Test
         if: ${{ !cancelled() && steps.lean_setup.outcome == 'success' && (needs.toolchains.result != 'success' || needs.toolchains.outputs.macos-profile != 'platform') }}
@@ -258,7 +258,7 @@ jobs:
       - name: Task Harness Test
         run: |
           /bin/bash tests/test-task-harness.sh
-          python3 tests/test-worktree-state.py
+          python3 tests/test-beam-lake-cache.py
 
   lsp:
     name: lsp (${{ matrix.os }})

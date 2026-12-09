@@ -44,42 +44,29 @@ Usage:
   ./scripts/task-harness.sh adopt <task-id> [base-ref]
   ./scripts/task-harness.sh check
   ./scripts/task-harness.sh list
-  ./scripts/task-harness.sh status [--json]
-  ./scripts/task-harness.sh board [--json] [--sizes]
-  ./scripts/task-harness.sh claim <task-id> <owner> [--client C] [--session ID] [--pr N] [--summary S] [--next N] [--blocked B]
-  ./scripts/task-harness.sh handoff <task-id> --from <owner> --to <new-owner> [--client C] [--session ID] [--pr N] [--summary S] [--next N] [--blocked B] [--clear-blocked]
-  ./scripts/task-harness.sh checkpoint <task-id> [--owner O] [--client C] [--session ID] [--pr N] [--summary S] [--next N] [--blocked B] [--clear-blocked]
-  ./scripts/task-harness.sh release <task-id> <owner>
-  ./scripts/task-harness.sh prune-candidates [--json]
-  ./scripts/task-harness.sh retire <task-id> [--apply]
   ./scripts/task-harness.sh drop <task-id>
   ./scripts/task-harness.sh hook claude-worktree-create
   ./scripts/task-harness.sh hook claude-worktree-remove
 
 Commands:
-  start             Create <root>/<task-id> on branch task/<task-id> from freshly fetched
-                    origin/main (or explicit base-ref). Pass --resume to reuse an existing task
-                    worktree or retained branch (refuses actively claimed lanes unless
-                    BEAM_TASK_OWNER matches). Auto-claims when BEAM_TASK_OWNER is set.
-  adopt             Turn the current clean detached worktree (e.g. Codex app / branched workspace)
-                    into branch task/<task-id> at HEAD by default (or explicit base-ref).
-  check             Verify the current checkout is a dedicated worktree of this repository.
-  list              List all git worktrees of this repository.
-  status            Report worktree ownership, dirty state, and allocated disk sizes.
-  board             Show the multi-agent lane board (owner, client, session, age, PR, branch,
-                    next step, blockers) without scanning disk sizes unless --sizes is passed.
-  claim             Claim exclusive ownership of a task worktree (and optional lane metadata).
-  handoff           Transfer an actively claimed lane (including dirty work) to a new owner.
-  checkpoint        Record durable lane handoff metadata (requires matching --owner on active
-                    lanes so unrelated sessions cannot overwrite active notes).
-  release           Mark a clean, committed task worktree ready for retirement.
-  prune-candidates  List released, clean worktrees whose HEAD matches their released head.
-  retire            Preview (default) or apply (--apply) safe branch-preserving worktree removal;
-                    refuses dirty/untracked work, unknown ignored evidence, live process users,
-                    and inbound symlinks.
-  drop              Remove a clean, unclaimed task worktree under the primary task root while
-                    retaining its branch (also used by the Claude Code WorktreeRemove hook).
-  hook              Adapters for Claude Code WorktreeCreate and WorktreeRemove hooks.
+  start   Create the task worktree <root>/<task-id> on branch task/<task-id>. New task branches
+          start from a freshly fetched origin/main unless base-ref is given; if the fetch fails,
+          the last fetched origin/main is used and named on stderr. Tracked edits in the primary
+          checkout produce a warning for new tasks. --resume reuses an existing task worktree or
+          task branch instead of refusing it.
+  adopt   Turn the current clean detached worktree, created by another tool such as the Codex app
+          or an isolated agent workspace, into branch task/<task-id> at HEAD by default (or an
+          explicit base-ref such as origin/main). Run this before editing. Its location and
+          lifetime stay with the tool that created it.
+  check   Report whether the current checkout is a dedicated worktree of this repository;
+          fails in the primary checkout unless BEAM_TASK_ALLOW_PRIMARY=1.
+  list    List the worktrees of this repository.
+  drop    Remove a clean task worktree, keeping its branch and committed work. Uncommitted or
+          untracked changes block removal; ignored files such as .lake and .beam are deleted
+          with the worktree. Use start --resume to restore it from the retained branch.
+  hook    Adapters for Claude Code WorktreeCreate and WorktreeRemove hooks. They read the hook
+          JSON on stdin; create starts or resumes the task named by the hook, remove drops the
+          task worktree while retaining its branch.
 
 start, adopt, and the create hook print only the worktree path on stdout; diagnostics go to stderr.
 
@@ -87,9 +74,12 @@ Environment:
   BEAM_TASK_WORKTREE_ROOT        Task worktree root; must be inside the primary checkout.
                                  Defaults to <primary checkout>/.worktrees.
   BEAM_TASK_ALLOW_PRIMARY=1      Let check pass in the primary checkout.
-  BEAM_TASK_OWNER                Auto-claim a newly started/resumed task for this owner.
-  BEAM_TASK_CLIENT               Optional client tag recorded on auto-claim (agy, claude, codex).
-  BEAM_TASK_SESSION              Optional session/conversation ID recorded on auto-claim.
+
+Note:
+  This is maintainer workflow tooling for this repo. It is not part of the public Beam CLI
+  and its output is not a compatibility surface.
+  Destructive cleanup must stay scoped to harness-owned worktrees under the task worktree root.
+  Do not use broad rm/rm -rf against repo-local or user-local state from normal maintainer flows.
 EOF
 }
 
@@ -97,7 +87,7 @@ sanitize_task_id() {
   local task_id="$1"
   local slug
   slug="$(printf '%s' "${task_id}" | tr '/[:space:]' '-' | tr -cd '[:alnum:]._-')"
-  [[ -n "${slug}" ]] || die "task id must contain at least one alphanumeric character"
+  [[ "${slug}" == *[[:alnum:]]* ]] || die "task id must contain at least one alphanumeric character"
   printf '%s\n' "${slug}"
 }
 
@@ -146,7 +136,7 @@ ensure_managed_worktree_path() {
     die "refusing to operate on unmanaged worktree path: ${path}"
 import os, sys
 root, path = sys.argv[1:]
-if os.path.commonpath([root, path]) != root:
+if path == root or os.path.commonpath([root, path]) != root:
     raise SystemExit(1)
 PY
 }
@@ -161,19 +151,6 @@ warn_primary_tracked_edits() {
 ensure_worktree_root() {
   ensure_safe_worktree_root
   mkdir -p "${WORKTREE_ROOT}"
-}
-
-lifecycle() {
-  ensure_safe_worktree_root
-  local extra_args=()
-  if [[ "${WORKTREE_ROOT_EXPLICIT}" == "0" && -d "${LEGACY_WORKTREE_ROOT}" ]]; then
-    extra_args=(--extra-root "${LEGACY_WORKTREE_ROOT}")
-  fi
-  python3 "${SCRIPT_DIR}/worktree-state.py" \
-    --repo-root "${REPO_ROOT}" \
-    --worktree-root "${WORKTREE_ROOT}" \
-    ${extra_args[@]+"${extra_args[@]}"} \
-    "$@"
 }
 
 DEFAULT_BASE_REF="refs/remotes/${DEFAULT_BASE_REMOTE}/${DEFAULT_BASE_BRANCH}"
@@ -242,34 +219,10 @@ ensure_task_worktree() {
     "task worktree ${path} has ${current_branch:-a detached HEAD} checked out, expected ${branch}"
 }
 
-auto_claim_if_configured() {
-  local slug="$1"
-  [[ -n "${BEAM_TASK_OWNER:-}" ]] || return 0
-  local claim_args=(claim "${slug}" "${BEAM_TASK_OWNER}")
-  if [[ -n "${BEAM_TASK_CLIENT:-}" ]]; then
-    claim_args+=(--client "${BEAM_TASK_CLIENT}")
-  fi
-  if [[ -n "${BEAM_TASK_SESSION:-}" ]]; then
-    claim_args+=(--session "${BEAM_TASK_SESSION}")
-  fi
-  lifecycle ${claim_args[@]+"${claim_args[@]}"} >/dev/null || die "task ownership claim failed"
-}
-
-check_resume_ownership() {
-  local slug="$1"
-  local owner_args=()
-  if [[ -n "${BEAM_TASK_OWNER:-}" ]]; then
-    owner_args=(--owner "${BEAM_TASK_OWNER}")
-  fi
-  lifecycle check-resume "${slug}" ${owner_args[@]+"${owner_args[@]}"} >/dev/null || \
-    die "cannot resume task ${slug}"
-}
-
 start_task() {
   local task_id="$1"
   local base_ref="$2"
   local resume="$3"
-  local skip_auto_claim="${4:-0}"
   local slug branch path
   slug="$(sanitize_task_id "${task_id}")"
   branch="$(branch_name_for "${slug}")"
@@ -282,8 +235,8 @@ start_task() {
   fi
   if [[ "${WORKTREE_ROOT_EXPLICIT}" == "0" ]]; then
     local legacy_path="${LEGACY_WORKTREE_ROOT}/${slug}"
-    if [[ -e "${legacy_path}" ]] || git -C "${REPO_ROOT}" worktree list --porcelain | grep -qxF "worktree ${legacy_path}"; then
-      die "legacy worktree already exists at ${legacy_path}; use that checkout directly (e.g. ./scripts/task-harness.sh claim ${slug} <owner>), retire/prune it, or choose another task id"
+    if [[ -e "${legacy_path}" || -L "${legacy_path}" ]] || git -C "${REPO_ROOT}" worktree list --porcelain | grep -qxF "worktree ${legacy_path}"; then
+      die "legacy worktree already exists at ${legacy_path}; use that checkout directly, remove/prune it, or choose another task id"
     fi
   fi
 
@@ -291,13 +244,11 @@ start_task() {
     ensure_task_worktree "${path}" "${branch}"
     [[ "${resume}" == "1" ]] || die \
       "task worktree already exists: ${path}; pass --resume to reuse it or choose another task id"
-    check_resume_ownership "${slug}"
   elif branch_exists "${branch}"; then
     [[ "${resume}" == "1" ]] || die \
       "branch ${branch} already exists; pass --resume to check it out or choose another task id"
     git -C "${REPO_ROOT}" worktree add "${path}" "${branch}" >&2 || die \
       "could not check out ${branch} at ${path}; see the git error above"
-    check_resume_ownership "${slug}"
   else
     [[ "${resume}" != "1" ]] || die "nothing to resume: no worktree or branch exists for task ${slug}"
     # Resuming never reads the primary checkout, so only new tasks get the reminder.
@@ -306,9 +257,6 @@ start_task() {
     # --no-track keeps a plain `git push` from targeting the base branch.
     git -C "${REPO_ROOT}" worktree add --no-track -b "${branch}" "${path}" "${base_ref}" >&2 || die \
       "could not create ${branch} at ${path} from ${base_ref}; see the git error above"
-  fi
-  if [[ "${skip_auto_claim}" != "1" ]]; then
-    auto_claim_if_configured "${slug}"
   fi
   report_checkout "${path}" >&2
   printf '%s\n' "${path}"
@@ -340,7 +288,7 @@ adopt_task() {
   ! branch_exists "${branch}" || die \
     "branch ${branch} already exists; use ./scripts/task-harness.sh start --resume ${slug} or choose another task id"
 
-  # Default to HEAD so adopting a clean detached app worktree keeps its selected commit unless
+  # Default to HEAD so adopting a clean detached worktree keeps its selected commit unless
   # the caller explicitly passes another base-ref (such as origin/main).
   [[ -n "${base_ref}" ]] || base_ref="HEAD"
   git -C "${path}" switch --quiet --no-track -c "${branch}" "${base_ref}" >&2 || die \
@@ -361,10 +309,10 @@ drop_task() {
   [[ -d "${path}" ]] || die \
     "unknown worktree path: ${path}; if its directory was deleted by hand, run git worktree prune"
   ensure_task_worktree "${path}" "${branch}"
-  # Hold the per-worktree metadata lock across safeguard validation and `git worktree remove`
-  # so a concurrent `claim` cannot race with `drop` or the Claude Code WorktreeRemove hook.
-  lifecycle drop "${slug}" --expected-branch "refs/heads/${branch}" || die \
-    "could not remove ${path}; see the error above"
+  # Git refuses uncommitted or untracked changes. Keeping the branch also preserves commits
+  # made after our identity check; there is no separate branch-deletion decision to race.
+  git -C "${REPO_ROOT}" worktree remove "${path}" >/dev/null || die \
+    "could not remove ${path}; see the git error above"
   printf 'removed task worktree: %s\nretained branch: %s\n' "${path}" "${branch}" >&2
 }
 
@@ -406,32 +354,14 @@ print(value)
 
 # Claude Code reads the last stdout line as the worktree path and fails creation on a non-zero exit.
 claude_worktree_create() {
-  local payload name session_id slug resume="0" path
-  payload="$(cat)"
-  name="$(printf '%s' "${payload}" | hook_input_field name)"
-  session_id="$(printf '%s' "${payload}" | python3 -c '
-import json, sys
-value = json.load(sys.stdin).get("session_id")
-if isinstance(value, str) and value:
-    print(value)
-' 2>/dev/null || true)"
+  local name slug resume="0"
+  name="$(hook_input_field name)"
   slug="$(sanitize_task_id "${name}")"
   # The hook runs when Claude Code asks for this name, so an existing task is resumed.
   if [[ -e "$(worktree_path_for "${slug}")" ]] || branch_exists "$(branch_name_for "${slug}")"; then
     resume="1"
   fi
-  # Skip BEAM_TASK_OWNER auto-claim on hook-created worktrees so WorktreeRemove can drop
-  # ephemeral unclaimed checkouts cleanly, while check-resume still protects actively claimed lanes.
-  path="$(start_task "${slug}" "" "${resume}" "1")"
-  if [[ -n "${session_id}" ]]; then
-    local cp_args=(checkpoint "${slug}" --no-claim --client claude --session "${session_id}")
-    if [[ -n "${BEAM_TASK_OWNER:-}" ]]; then
-      cp_args+=(--owner "${BEAM_TASK_OWNER}")
-    fi
-    lifecycle ${cp_args[@]+"${cp_args[@]}"} >/dev/null || \
-      die "could not update session checkpoint for ${slug}"
-  fi
-  printf '%s\n' "${path}"
+  start_task "${slug}" "" "${resume}"
 }
 
 # Claude Code keeps the worktree when this exits non-zero and the directory still exists.
@@ -497,9 +427,6 @@ main() {
       ;;
     list)
       git -C "${REPO_ROOT}" worktree list
-      ;;
-    status|board|claim|handoff|checkpoint|release|prune-candidates|retire)
-      lifecycle "${command}" "$@"
       ;;
     drop)
       [[ "$#" -eq 1 && "$1" != -* ]] || die "usage: ./scripts/task-harness.sh drop <task-id>"

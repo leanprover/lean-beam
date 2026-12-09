@@ -761,7 +761,7 @@ Run [tests/test-maintainer.sh](../tests/test-maintainer.sh) for local workflow h
 Its component checks are listed here for focused debugging, not as additional required commands:
 
 - [tests/test-task-harness.sh](../tests/test-task-harness.sh)
-- [tests/test-worktree-state.py](../tests/test-worktree-state.py)
+- [tests/test-beam-lake-cache.py](../tests/test-beam-lake-cache.py)
 - [tests/test-validate-defensive.sh](../tests/test-validate-defensive.sh)
 - [tests/test-extended-ci.py](../tests/test-extended-ci.py): offline destination, revision, and CLI
   failure checks for the fork-CI helper
@@ -770,7 +770,6 @@ The fast suite also invokes the extended-CI, toolchain-compatibility ownership, 
 checks. That overlap lets either suite check its own dependencies; running both repeats those checks.
 
 Run these when the change touches [scripts/task-harness.sh](../scripts/task-harness.sh),
-[scripts/worktree-state.py](../scripts/worktree-state.py),
 [scripts/with-beam-lake-cache](../scripts/with-beam-lake-cache),
 [scripts/validate-defensive.sh](../scripts/validate-defensive.sh), or
 [scripts/extended-ci.py](../scripts/extended-ci.py).
@@ -912,7 +911,9 @@ The current GitHub Actions workflow maps to the testing surfaces like this:
   its stable release, on Linux and in full
   macOS mode. Combined macOS mode qualifies the repository-pinned version.
   Other RCs and superseded stable points qualify locally instead of receiving dedicated CI jobs.
-- `shell-lint`: [scripts/lint-shell.sh](../scripts/lint-shell.sh)
+- `shell-lint`: [scripts/lint-shell.sh](../scripts/lint-shell.sh),
+  [tests/test-task-harness.sh](../tests/test-task-harness.sh), and
+  [tests/test-beam-lake-cache.py](../tests/test-beam-lake-cache.py)
 
 ## Extended Fork CI
 
@@ -962,5 +963,3 @@ upstream PR checks.
 The main current gaps are:
 
 - search-style LSP coverage is correctness-heavy, but not yet a larger benchmark-style workload with much deeper branching pressure
-- Codex worktree-harness regressions are documented and runnable, but separate from the default
-  product CI lanes
