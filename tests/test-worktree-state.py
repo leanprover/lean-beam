@@ -150,6 +150,14 @@ class WorktreeLifecycle(unittest.TestCase):
         self.assertNotIn("client", state)
         self.assertNotIn("session_id", state)
         self.assertNotIn("released_head", state)
+        # --no-claim with --owner on an unclaimed lane records session metadata without claiming.
+        self.tool("release", "task", "lane-c")
+        self.tool("checkpoint", "task", "--owner", "lane-c", "--no-claim",
+                  "--client", "claude", "--session", "claude-s1")
+        unclaimed = json.loads((self.root / "_meta/task.json").read_text())
+        self.assertEqual(unclaimed["state"], "unclaimed")
+        self.assertNotIn("owner", unclaimed)
+        self.assertEqual(unclaimed["session_id"], "claude-s1")
         # Checkpoint without any metadata flag fails.
         self.tool("checkpoint", "task", success=False)
 

@@ -453,6 +453,8 @@ def main():
     checkpoint_cmd = commands.add_parser("checkpoint")
     checkpoint_cmd.add_argument("name")
     checkpoint_cmd.add_argument("--owner", help="Assert current active owner or claim an unclaimed lane")
+    checkpoint_cmd.add_argument("--no-claim", action="store_true",
+                                help="Never transition an unclaimed lane to active even when --owner is supplied")
     add_claim_identity_flags(checkpoint_cmd)
     add_checkpoint_flags(checkpoint_cmd)
 
@@ -713,7 +715,7 @@ def main():
                                                 reset_unspecified=False)
             else:
                 clear_lifecycle_markers(state)
-                if args.owner:
+                if args.owner and not args.no_claim:
                     state["owner"] = args.owner
                     state["state"] = "active"
                     id_changed = set_claim_identity(state, args.client, args.session_id,
