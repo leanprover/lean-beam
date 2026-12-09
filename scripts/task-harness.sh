@@ -424,7 +424,12 @@ if isinstance(value, str) and value:
   # ephemeral unclaimed checkouts cleanly, while check-resume still protects actively claimed lanes.
   path="$(start_task "${slug}" "" "${resume}" "1")"
   if [[ -n "${session_id}" ]]; then
-    lifecycle checkpoint "${slug}" --client claude --session "${session_id}" >/dev/null || true
+    if ! lifecycle checkpoint "${slug}" --client claude --session "${session_id}" >/dev/null 2>&1; then
+      if [[ "${resume}" == "1" && -n "${BEAM_TASK_OWNER:-}" ]]; then
+        lifecycle checkpoint "${slug}" --owner "${BEAM_TASK_OWNER}" --client claude --session "${session_id}" >/dev/null || \
+          die "could not update session checkpoint for ${slug}"
+      fi
+    fi
   fi
   printf '%s\n' "${path}"
 }

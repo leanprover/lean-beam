@@ -239,7 +239,9 @@ class WorktreeLifecycle(unittest.TestCase):
         spec = importlib.util.spec_from_file_location("worktree_state", HELPER)
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-        fake_ok_lsof = subprocess.CompletedProcess([], 0, stdout="p123\nn/tmp/other\n", stderr="")
+        self_pid = str(os.getpid())
+        fake_ok_lsof = subprocess.CompletedProcess(
+            [], 0, stdout=f"p123\nR1\nn/tmp/other\np999\nR{self_pid}\nn{self.target}\n", stderr="")
         fake_fail_lsof = subprocess.CompletedProcess([], 1, stdout="", stderr="denied")
         fake_empty_ps = subprocess.CompletedProcess([], 0, stdout="", stderr="sysctl error")
         fake_ps = subprocess.CompletedProcess(

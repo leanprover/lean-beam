@@ -161,16 +161,22 @@ def darwin_process_references(path, skip_pids=None):
     self_pid = str(os.getpid())
     hits = []
     try:
+        # Run lsof from "/" and request parent PIDs (R) so lsof neither inherits the target
+        # worktree as its own cwd nor reports itself as a live borrower on macOS.
         lsof_proc = subprocess.run(
-            [lsof, "-nP", "-d", "cwd,txt", "-F", "pn"],
-            capture_output=True, text=True, check=False)
+            [lsof, "-nP", "-d", "cwd,txt", "-F", "pRn"],
+            cwd="/", capture_output=True, text=True, check=False)
         if lsof_proc.returncode != 0 or not lsof_proc.stdout.strip():
             return [], "unavailable"
         current_pid = None
+        current_ppid = None
         for line in lsof_proc.stdout.splitlines():
             if line.startswith("p"):
                 current_pid = line[1:]
-            elif line.startswith("n") and current_pid and current_pid not in excluded:
+                current_ppid = None
+            elif line.startswith("R"):
+                current_ppid = line[1:]
+            elif line.startswith("n") and current_pid and current_pid not in excluded and current_ppid != self_pid:
                 candidate = line[1:]
                 if candidate.startswith("/"):
                     try:
@@ -180,7 +186,7 @@ def darwin_process_references(path, skip_pids=None):
                         pass
         ps_proc = subprocess.run(
             [ps, "-axo", "pid=,ppid=,command="],
-            capture_output=True, text=True, check=False)
+            cwd="/", capture_output=True, text=True, check=False)
         if ps_proc.returncode != 0 or not ps_proc.stdout.strip():
             return [], "unavailable"
         path_str = str(path)

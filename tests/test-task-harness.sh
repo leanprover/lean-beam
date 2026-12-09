@@ -401,6 +401,11 @@ BEAM_TASK_OWNER="coord" expect_harness_ok resume-owner start --resume nested
 printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"nested","session_id":"claude-hijack"}\n' "$repo" > "$tmp_root/create-claimed.json"
 HARNESS_STDIN="$tmp_root/create-claimed.json" expect_harness_fails_with hook-create-claimed \
   "actively claimed by coord" hook claude-worktree-create
+printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"nested","session_id":"claude-resumed-2"}\n' "$repo" > "$tmp_root/create-claimed-match.json"
+BEAM_TASK_OWNER="coord" HARNESS_STDIN="$tmp_root/create-claimed-match.json" expect_harness_ok hook-create-claimed-match \
+  hook claude-worktree-create
+expect_harness_ok board-resumed-session board --json
+assert_contains_literal "$tmp_root/board-resumed-session.out" '"session_id": "claude-resumed-2"'
 expect_harness_fails_with drop-claimed "actively claimed" drop nested
 assert_file "$default_root/nested/README"
 # Dirty handoff transfers active ownership cleanly without touching git state.
