@@ -106,11 +106,17 @@ worktree_path_for() {
 }
 
 realpath_of() {
-  python3 -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' "$1"
+  python3 -c '
+import os, sys
+p = os.path.realpath(sys.argv[1])
+if "\n" in p or "\r" in p:
+    sys.exit("error: path contains a newline")
+print(p)
+' "$1"
 }
 
 ensure_safe_worktree_root() {
-  local resolved_root resolved_repo worktrees
+  local resolved_root resolved_repo
   [[ -n "${WORKTREE_ROOT}" ]] || die "BEAM_TASK_WORKTREE_ROOT must not be empty"
   case "${WORKTREE_ROOT}" in
     /*)
@@ -124,16 +130,16 @@ ensure_safe_worktree_root() {
   [[ "${resolved_root}" != "/" ]] || die "BEAM_TASK_WORKTREE_ROOT must not be /"
   [[ "${resolved_root}" != "${resolved_repo}" ]] || die \
     "BEAM_TASK_WORKTREE_ROOT must not be the primary checkout: ${resolved_root}"
-  worktrees="$(git -C "${REPO_ROOT}" worktree list --porcelain)"
-  printf '%s\n' "${worktrees}" | python3 -c '
-import os, sys
+  python3 -c '
+import os, subprocess, sys
 repo, root = sys.argv[1:]
 if os.path.commonpath([repo, root]) != repo:
     raise SystemExit(1)
-for line in sys.stdin:
-    if not line.startswith("worktree "):
+raw = subprocess.check_output(["git", "-C", repo, "worktree", "list", "--porcelain", "-z"])
+for entry in raw.split(b"\0"):
+    if not entry.startswith(b"worktree "):
         continue
-    wt = os.path.realpath(line[len("worktree "):].strip())
+    wt = os.path.realpath(os.fsdecode(entry[len(b"worktree "):]))
     if wt == repo:
         continue
     if os.path.commonpath([wt, root]) == wt:
@@ -144,20 +150,21 @@ for line in sys.stdin:
 }
 
 ensure_no_nested_worktree() {
-  local target resolved_target worktrees
+  local target resolved_target resolved_repo
   target="$1"
   resolved_target="$(realpath_of "${target}")"
-  worktrees="$(git -C "${REPO_ROOT}" worktree list --porcelain)"
-  printf '%s\n' "${worktrees}" | python3 -c '
-import os, sys
-target = sys.argv[1]
-for line in sys.stdin:
-    if not line.startswith("worktree "):
+  resolved_repo="$(realpath_of "${REPO_ROOT}")"
+  python3 -c '
+import os, subprocess, sys
+repo, target = sys.argv[1:]
+raw = subprocess.check_output(["git", "-C", repo, "worktree", "list", "--porcelain", "-z"])
+for entry in raw.split(b"\0"):
+    if not entry.startswith(b"worktree "):
         continue
-    wt = os.path.realpath(line[len("worktree "):].strip())
+    wt = os.path.realpath(os.fsdecode(entry[len(b"worktree "):]))
     if wt != target and os.path.commonpath([target, wt]) == target:
         raise SystemExit(1)
-' "${resolved_target}" || die \
+' "${resolved_repo}" "${resolved_target}" || die \
     "refusing to remove ${target}: another registered worktree lies inside it"
 }
 
@@ -384,6 +391,8 @@ import json, sys
 value = json.load(sys.stdin).get(sys.argv[1])
 if not isinstance(value, str) or not value:
     sys.exit("hook input has no %s field" % sys.argv[1])
+if "\n" in value or "\r" in value:
+    sys.exit("hook input %s field contains a newline" % sys.argv[1])
 print(value)
 ' "$1"
 }

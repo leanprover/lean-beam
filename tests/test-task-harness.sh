@@ -409,12 +409,16 @@ mkdir -p "$repo/.codex-worktrees/lean-beam/legacy-lane"
 expect_harness_fails_with legacy-collision "legacy worktree already exists at" start legacy-lane
 assert_not_exists "$default_root/legacy-lane"
 
-# WorktreeRemove refuses paths whose raw basename would sanitize into a different sibling checkout.
+# WorktreeRemove refuses paths whose raw basename would sanitize into a different sibling checkout
+# or whose JSON path contains a newline.
 expect_harness_ok hook-sibling start hook-target main
 mkdir -p "$default_root/hook target"
 printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s"}\n' "$default_root/hook target" > "$tmp_root/remove-space.json"
 HARNESS_STDIN="$tmp_root/remove-space.json" expect_harness_fails_with hook-remove-space \
   "does not match a managed task id" hook claude-worktree-remove
+printf '{"hook_event_name":"WorktreeRemove","worktree_path":"%s\\n"}\n' "$default_root/hook-target" > "$tmp_root/remove-newline.json"
+HARNESS_STDIN="$tmp_root/remove-newline.json" expect_harness_fails_with hook-remove-newline \
+  "contains a newline" hook claude-worktree-remove
 assert_file "$default_root/hook-target/README"
 rmdir "$default_root/hook target"
 expect_harness_ok drop-hook-sibling drop hook-target
@@ -430,9 +434,14 @@ BEAM_TASK_WORKTREE_ROOT="$repo/.worktrees-alias" HARNESS_STDIN="$tmp_root/create
   expect_harness_ok hook-alias hook claude-worktree-create
 expect_stdout_path hook-alias "$repo/.worktrees-real/alias-task"
 
-# Nested worktree roots and dropping a parent containing a nested worktree are refused.
+# Nested worktree roots (including under trailing-space worktree names) and dropping a parent
+# containing a nested worktree are refused.
 BEAM_TASK_WORKTREE_ROOT="$default_root/nested/.nested-root" expect_harness_fails_with nested-root \
   "outside any task worktree" start nested-child
+git -C "$repo" worktree add --quiet --detach "$default_root/trailing-space " main
+BEAM_TASK_WORKTREE_ROOT="$default_root/trailing-space /.nested-root" expect_harness_fails_with nested-root-space \
+  "outside any task worktree" start nested-space-child
+git -C "$repo" worktree remove "$default_root/trailing-space "
 expect_harness_ok parent-wt start parent-wt main
 git -C "$repo" worktree add --quiet --detach "$default_root/parent-wt/.worktrees/child" main
 expect_harness_fails_with drop-parent-nested "another registered worktree lies inside it" drop parent-wt
