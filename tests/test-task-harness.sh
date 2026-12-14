@@ -450,6 +450,35 @@ git -C "$repo" worktree remove "$default_root/parent-wt/.worktrees/child"
 rmdir "$default_root/parent-wt/.worktrees"
 expect_harness_ok drop-parent-clean drop parent-wt
 
+# start with explicit HEAD from inside a task worktree resolves HEAD in that invoking worktree,
+# not in the primary checkout.
+commit_in "$default_root/nested" "nested-only commit"
+nested_head="$(git -C "$default_root/nested" rev-parse HEAD)"
+HARNESS_CWD="$default_root/nested" expect_harness_ok start-from-nested-head start child-from-nested HEAD
+expect_same_commit "child from nested HEAD" task/child-from-nested "$nested_head"
+expect_harness_ok drop-child-from-nested drop child-from-nested
+
+# drop refuses removing a task worktree from inside that same worktree.
+HARNESS_CWD="$default_root/nested" expect_harness_fails_with drop-self \
+  "refusing to drop" drop nested
+assert_file "$default_root/nested/README"
+
+# Non-canonical task IDs (slashes, spaces) are rejected before lookup or mutation so they cannot
+# alias an existing canonical checkout in WorktreeCreate or drop.
+expect_harness_ok alias-target start fix-cache main
+printf 'notes\n' > "$default_root/fix-cache/notes.txt"
+printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"fix/cache"}\n' "$repo" > "$tmp_root/create-slash.json"
+HARNESS_STDIN="$tmp_root/create-slash.json" expect_harness_fails_with hook-create-slash \
+  "invalid task id" hook claude-worktree-create
+printf '{"hook_event_name":"WorktreeCreate","cwd":"%s","name":"fix cache"}\n' "$repo" > "$tmp_root/create-space.json"
+HARNESS_STDIN="$tmp_root/create-space.json" expect_harness_fails_with hook-create-space \
+  "invalid task id" hook claude-worktree-create
+expect_harness_ok alias-clean-target start docs-tutorial main
+expect_harness_fails_with drop-slash-alias "invalid task id" drop docs/tutorial
+expect_harness_fails_with drop-space-alias "invalid task id" drop "docs tutorial"
+assert_file "$default_root/docs-tutorial/README"
+expect_harness_ok drop-alias-clean-target drop docs-tutorial
+
 # Unsafe/reserved task ids and worktree roots are rejected.
 expect_harness_fails_with dot-task-id "must start with an alphanumeric character" start .
 expect_harness_fails_with dotdot-task-id "must start with an alphanumeric character" start ..

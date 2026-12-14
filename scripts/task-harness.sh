@@ -83,18 +83,19 @@ Note:
 EOF
 }
 
-sanitize_task_id() {
+validate_task_id() {
   local task_id="$1"
-  local slug
-  slug="$(printf '%s' "${task_id}" | tr '/[:space:]' '-' | tr -cd '[:alnum:]._-')"
-  case "${slug}" in
-    [[:alnum:]]*)
+  case "${task_id}" in
+    ""|*[!abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-]*)
+      die "invalid task id '${task_id}': use only ASCII letters, digits, '.', '_', or '-' starting with an alphanumeric character"
+      ;;
+    [abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789]*)
       ;;
     *)
-      die "task id must start with an alphanumeric character"
+      die "invalid task id '${task_id}': task id must start with an alphanumeric character"
       ;;
   esac
-  printf '%s\n' "${slug}"
+  printf '%s\n' "${task_id}"
 }
 
 branch_name_for() {
@@ -265,12 +266,41 @@ ensure_task_worktree() {
     "task worktree ${path} has ${current_branch:-a detached HEAD} checked out, expected ${branch}"
 }
 
+ensure_not_inside_target() {
+  local target="$1"
+  local resolved_target resolved_pwd
+  resolved_target="$(realpath_of "${target}")"
+  resolved_pwd="$(realpath_of "${PWD}")"
+  python3 -c '
+import os, sys
+target, pwd = sys.argv[1:]
+if os.path.commonpath([target, pwd]) == target:
+    raise SystemExit(1)
+' "${resolved_target}" "${resolved_pwd}" || die \
+    "refusing to drop ${target} from inside that worktree; change directory first"
+}
+
+resolve_explicit_base_ref() {
+  local base_ref="$1"
+  local invoker_top resolved
+  if invoker_top="$(git rev-parse --show-toplevel 2>/dev/null)" && \
+     registered_worktree_branch "${invoker_top}" >/dev/null 2>&1; then
+    resolved="$(git -C "${invoker_top}" rev-parse --verify "${base_ref}^{commit}" 2>/dev/null)" || die \
+      "could not resolve base-ref '${base_ref}' in ${invoker_top}"
+    printf '%s\n' "${resolved}"
+    return
+  fi
+  resolved="$(git -C "${REPO_ROOT}" rev-parse --verify "${base_ref}^{commit}" 2>/dev/null)" || die \
+    "could not resolve base-ref '${base_ref}' in ${REPO_ROOT}"
+  printf '%s\n' "${resolved}"
+}
+
 start_task() {
   local task_id="$1"
   local base_ref="$2"
   local resume="$3"
-  local slug branch path
-  slug="$(sanitize_task_id "${task_id}")"
+  local slug branch path resolved_base
+  slug="$(validate_task_id "${task_id}")"
   branch="$(branch_name_for "${slug}")"
 
   ensure_worktree_root
@@ -299,10 +329,14 @@ start_task() {
     [[ "${resume}" != "1" ]] || die "nothing to resume: no worktree or branch exists for task ${slug}"
     # Resuming never reads the primary checkout, so only new tasks get the reminder.
     warn_primary_tracked_edits
-    [[ -n "${base_ref}" ]] || base_ref="$(resolve_default_base)"
+    if [[ -n "${base_ref}" ]]; then
+      resolved_base="$(resolve_explicit_base_ref "${base_ref}")"
+    else
+      resolved_base="$(resolve_default_base)"
+    fi
     # --no-track keeps a plain `git push` from targeting the base branch.
-    git -C "${REPO_ROOT}" worktree add --no-track -b "${branch}" "${path}" "${base_ref}" >&2 || die \
-      "could not create ${branch} at ${path} from ${base_ref}; see the git error above"
+    git -C "${REPO_ROOT}" worktree add --no-track -b "${branch}" "${path}" "${resolved_base}" >&2 || die \
+      "could not create ${branch} at ${path} from ${base_ref:-${resolved_base}}; see the git error above"
   fi
   report_checkout "${path}" >&2
   printf '%s\n' "${path}"
@@ -312,7 +346,7 @@ adopt_task() {
   local task_id="$1"
   local base_ref="$2"
   local slug branch path current_branch status resolved_path resolved_repo
-  slug="$(sanitize_task_id "${task_id}")"
+  slug="$(validate_task_id "${task_id}")"
   branch="$(branch_name_for "${slug}")"
   realpath_of "${PWD}" >/dev/null || exit 1
   path="$(git rev-parse --show-toplevel 2>/dev/null)" || die "run adopt from inside a worktree of this repository"
@@ -349,7 +383,7 @@ adopt_task() {
 drop_task() {
   local task_id="$1"
   local slug branch path
-  slug="$(sanitize_task_id "${task_id}")"
+  slug="$(validate_task_id "${task_id}")"
   branch="$(branch_name_for "${slug}")"
 
   ensure_worktree_root
@@ -357,6 +391,7 @@ drop_task() {
   ensure_managed_worktree_path "${path}"
   [[ -d "${path}" ]] || die \
     "unknown worktree path: ${path}; if its directory was deleted by hand, run git worktree prune"
+  ensure_not_inside_target "${path}"
   ensure_task_worktree "${path}" "${branch}"
   ensure_no_nested_worktree "${path}"
   # Git refuses uncommitted or untracked changes. Force normal untracked-file detection so
@@ -412,7 +447,7 @@ print(value)
 claude_worktree_create() {
   local name slug resume="0"
   name="$(hook_input_field name)"
-  slug="$(sanitize_task_id "${name}")"
+  slug="$(validate_task_id "${name}")"
   ensure_safe_worktree_root
   # The hook runs when Claude Code asks for this name, so an existing task is resumed.
   if [[ -e "$(worktree_path_for "${slug}")" ]] || branch_exists "$(branch_name_for "${slug}")"; then
@@ -432,7 +467,7 @@ claude_worktree_remove() {
     "refusing to remove ${path}: it is not a task worktree under ${WORKTREE_ROOT}"
   raw_base="$(basename "${path%/}")"
   base="$(basename "${resolved_path}")"
-  [[ "${raw_base}" == "${base}" && "${base}" == "$(sanitize_task_id "${base}")" ]] || die \
+  [[ "${raw_base}" == "${base}" && "${base}" == "$(validate_task_id "${base}")" ]] || die \
     "refusing to remove ${path}: worktree path does not match a managed task id"
   drop_task "${base}"
 }
