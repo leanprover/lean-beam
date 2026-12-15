@@ -163,7 +163,7 @@ fi
     printf '%s\n' "$delimiter_out" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$delimiter_out" | grep -q 'answer : Nat'; then
+  if ! grep -q 'answer : Nat' <<< "$delimiter_out"; then
     echo "expected wrapper run-at -- delimiter path to keep the leading --stdin text as a comment" >&2
     printf '%s\n' "$delimiter_out" >&2
     exit 1
@@ -245,7 +245,7 @@ fi
     printf '%s\n' "$blank_ok_out" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$blank_ok_out" | grep -q 'answer : Nat'; then
+  if ! grep -q 'answer : Nat' <<< "$blank_ok_out"; then
     echo "expected wrapper blank-line probe at character 0 to expose answer type information" >&2
     printf '%s\n' "$blank_ok_out" >&2
     exit 1
@@ -274,7 +274,7 @@ fi
     printf '%s\n' "$utf16_ok_out" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$utf16_ok_out" | grep -q 'Nat : Type'; then
+  if ! grep -q 'Nat : Type' <<< "$utf16_ok_out"; then
     echo "expected wrapper UTF-16 boundary probe to expose Nat type information" >&2
     printf '%s\n' "$utf16_ok_out" >&2
     exit 1
@@ -311,7 +311,7 @@ fi
     printf '%s\n' "$hover_out" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$hover_out" | grep -q 'answerA : Nat'; then
+  if ! grep -q 'answerA : Nat' <<< "$hover_out"; then
     echo "expected wrapper hover probe to expose answerA type information" >&2
     printf '%s\n' "$hover_out" >&2
     exit 1
@@ -323,7 +323,7 @@ fi
     printf '%s\n' "$signature_help_out" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$signature_help_out" | grep -q 'x y : Nat'; then
+  if ! grep -q 'x y : Nat' <<< "$signature_help_out"; then
     echo "expected wrapper signature-help probe to expose function parameter information" >&2
     printf '%s\n' "$signature_help_out" >&2
     exit 1
@@ -335,7 +335,7 @@ fi
     printf '%s\n' "$definition_out" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$definition_out" | grep -q 'CommandA.lean'; then
+  if ! grep -q 'CommandA.lean' <<< "$definition_out"; then
     echo "expected wrapper definition probe to point at CommandA.lean" >&2
     printf '%s\n' "$definition_out" >&2
     exit 1
@@ -347,7 +347,7 @@ fi
     printf '%s\n' "$references_nav_out" >&2
     exit 1
   fi
-  if ! printf '%s\n' "$references_nav_out" | grep -q 'CommandA.lean'; then
+  if ! grep -q 'CommandA.lean' <<< "$references_nav_out"; then
     echo "expected wrapper references probe to include CommandA.lean" >&2
     printf '%s\n' "$references_nav_out" >&2
     exit 1

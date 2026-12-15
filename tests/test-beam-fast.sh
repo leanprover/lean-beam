@@ -169,7 +169,7 @@ assert_output_contains() {
   local label="$1"
   local output="$2"
   local expected="$3"
-  if ! printf '%s\n' "$output" | grep -Fq "$expected"; then
+  if ! grep -Fq "$expected" <<< "$output"; then
     echo "expected $label to contain: $expected" >&2
     printf '%s\n' "$output" >&2
     exit 1
@@ -180,7 +180,7 @@ assert_output_omits() {
   local label="$1"
   local output="$2"
   local forbidden="$3"
-  if printf '%s\n' "$output" | grep -Fq "$forbidden"; then
+  if grep -Fq "$forbidden" <<< "$output"; then
     echo "expected $label to omit: $forbidden" >&2
     printf '%s\n' "$output" >&2
     exit 1

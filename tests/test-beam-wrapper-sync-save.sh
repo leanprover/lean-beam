@@ -207,7 +207,7 @@ beam_wrapper_start_owner "$standalone_root"
 
   sleep 1
   doctor_out="$("$beam_script" doctor)"
-  if ! printf '%s\n' "$doctor_out" | grep -q 'daemon status: live'; then
+  if ! grep -q 'daemon status: live' <<< "$doctor_out"; then
     echo "expected doctor to report a live Beam daemon after sync and a short idle wait" >&2
     printf '%s\n' "$doctor_out" >&2
     exit 1

@@ -311,7 +311,7 @@ start_task() {
   fi
   if [[ "${WORKTREE_ROOT_EXPLICIT}" == "0" ]]; then
     local legacy_path="${LEGACY_WORKTREE_ROOT}/${slug}"
-    if [[ -e "${legacy_path}" || -L "${legacy_path}" ]] || git -C "${REPO_ROOT}" worktree list --porcelain | grep -qxF "worktree ${legacy_path}"; then
+    if [[ -e "${legacy_path}" || -L "${legacy_path}" ]] || git -C "${REPO_ROOT}" worktree list --porcelain | grep -xF "worktree ${legacy_path}" >/dev/null; then
       die "legacy worktree already exists at ${legacy_path}; use that checkout directly, remove/prune it, or choose another task id"
     fi
   fi

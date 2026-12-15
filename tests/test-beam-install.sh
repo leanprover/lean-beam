@@ -84,7 +84,7 @@ if [ -z "$toolchain" ]; then
   echo "missing pinned Lean toolchain in lean-toolchain" >&2
   exit 1
 fi
-if ! printf '%s\n' ${validated_toolchains[@]+"${validated_toolchains[@]}"} | grep -qxF "$toolchain"; then
+if ! printf '%s\n' ${validated_toolchains[@]+"${validated_toolchains[@]}"} | grep -xF "$toolchain" >/dev/null; then
   echo "pinned Lean toolchain is not in validated-lean-toolchains: $toolchain" >&2
   exit 1
 fi
