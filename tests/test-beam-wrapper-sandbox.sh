@@ -210,7 +210,7 @@ daemon_id_1="$(read_json_field "$registry" daemonId)"
 port_1="$(read_json_field "$registry" port)"
 
 doctor_out="$(sandbox_beam doctor)"
-if ! printf '%s\n' "$doctor_out" | grep -q 'daemon status: live'; then
+if ! grep -q 'daemon status: live' <<< "$doctor_out"; then
   echo "expected a separate PID namespace to observe the owned daemon endpoint" >&2
   printf '%s\n' "$doctor_out" >&2
   exit 1
@@ -273,7 +273,7 @@ if ! wait "$owner_pid"; then
   exit 1
 fi
 owner_pid=""
-if find "$control_root" -name beam-daemon.json -print -quit | grep -q .; then
+if find "$control_root" -name beam-daemon.json -print -quit | grep . >/dev/null; then
   echo "expected explicit shutdown to remove the owned generation registry" >&2
   exit 1
 fi
@@ -330,7 +330,7 @@ assert shlex.split(Path(sys.argv[2]).read_text().splitlines()[-1]) == [
     command["executable"], *command["arguments"]]
 PYCOMMAND
 
-if ! find "$control_root" -name beam-daemon.json -print -quit | grep -q .; then
+if ! find "$control_root" -name beam-daemon.json -print -quit | grep . >/dev/null; then
   echo "expected ordinary cross-domain lookup to preserve the unsafe descriptor" >&2
   exit 1
 fi

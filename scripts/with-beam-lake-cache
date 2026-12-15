@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+
+# Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+# Released under Apache 2.0 license as described in the file LICENSE.
+
+"""Run a local command with a repository-shared Lake artifact cache."""
+
+import hashlib
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+
+def main():
+    args = sys.argv[1:]
+    if not args or args[0] in {"-h", "--help"}:
+        print("Usage: scripts/with-beam-lake-cache COMMAND [ARG...] | --print-config")
+        return 0 if args else 2
+    repo = Path(__file__).resolve().parent.parent
+    env = os.environ.copy()
+    if "LAKE_CACHE_DIR" not in env:
+        location = Path.cwd()
+        while not (location / "lean-toolchain").is_file() and location != location.parent:
+            location = location.parent
+        if not (location / "lean-toolchain").is_file():
+            location = repo
+        selector = (location / "lean-toolchain").read_text().splitlines()[0].strip()
+        if not selector:
+            raise ValueError("empty lean-toolchain")
+        key = (re.sub(r"[^a-zA-Z0-9._-]", "-", selector)[:48] + "-" +
+               hashlib.sha256(selector.encode()).hexdigest()[:12])
+        common = Path(subprocess.check_output(
+            ["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            text=True).strip())
+        root = Path(env.get("BEAM_LAKE_CACHE_ROOT",
+                           common.parent / ".worktrees/_lake-artifact-cache"))
+        env["LAKE_CACHE_DIR"] = str(root / key)
+    env.setdefault("LAKE_ARTIFACT_CACHE", "true")
+    # Native construction and tests use concrete .lake/build paths. Do not change the
+    # package's restore policy; explicit caller overrides also remain unchanged.
+    if args == ["--print-config"]:
+        for key in ["LAKE_CACHE_DIR", "LAKE_ARTIFACT_CACHE", "LAKE_RESTORE_ARTIFACTS"]:
+            print(f"{key}={env.get(key, 'package-default')}")
+        return 0
+    if env["LAKE_CACHE_DIR"]:
+        Path(env["LAKE_CACHE_DIR"]).mkdir(mode=0o700, parents=True, exist_ok=True)
+    os.execvpe(args[0], args, env)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except (ValueError, OSError, IndexError) as error:
+        print(f"error: {error}", file=sys.stderr)
+        sys.exit(1)

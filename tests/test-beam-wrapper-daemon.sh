@@ -291,7 +291,7 @@ if [ "$(file_mode "$symlink_control_target")" != "$symlink_target_mode_before" ]
   echo "symlinked control rejection changed the target directory mode" >&2
   exit 1
 fi
-if find "$symlink_control_target" -mindepth 1 -print -quit | grep -q .; then
+if find "$symlink_control_target" -mindepth 1 -print -quit | grep . >/dev/null; then
   echo "symlinked control rejection created files in the target directory" >&2
   find "$symlink_control_target" -mindepth 1 -maxdepth 2 -print >&2
   exit 1
@@ -1534,7 +1534,7 @@ if [ "$(file_mode "$nonprivate_control")" != "$nonprivate_mode_before" ]; then
   echo "non-private control rejection changed the existing directory mode" >&2
   exit 1
 fi
-if find "$nonprivate_control" -mindepth 1 -print -quit | grep -q .; then
+if find "$nonprivate_control" -mindepth 1 -print -quit | grep . >/dev/null; then
   echo "non-private control rejection created files in the existing directory" >&2
   find "$nonprivate_control" -mindepth 1 -maxdepth 2 -print >&2
   exit 1

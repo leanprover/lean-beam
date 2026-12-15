@@ -760,7 +760,8 @@ progress notifications or the underlying `lean_sync` / `waitForDiagnostics` path
 Run [tests/test-maintainer.sh](../tests/test-maintainer.sh) for local workflow helpers.
 Its component checks are listed here for focused debugging, not as additional required commands:
 
-- [tests/test-codex-harness.sh](../tests/test-codex-harness.sh)
+- [tests/test-task-harness.sh](../tests/test-task-harness.sh)
+- [tests/test-beam-lake-cache.py](../tests/test-beam-lake-cache.py)
 - [tests/test-validate-defensive.sh](../tests/test-validate-defensive.sh)
 - [tests/test-extended-ci.py](../tests/test-extended-ci.py): offline destination, revision, and CLI
   failure checks for the fork-CI helper
@@ -768,10 +769,8 @@ Its component checks are listed here for focused debugging, not as additional re
 The fast suite also invokes the extended-CI, toolchain-compatibility ownership, and defensive-wrapper
 checks. That overlap lets either suite check its own dependencies; running both repeats those checks.
 
-The aggregate maintainer runner skips [tests/test-codex-harness.sh](../tests/test-codex-harness.sh) when the current checkout has tracked edits, because that harness regression intentionally verifies that new task worktrees start from a clean primary checkout.
-
-Run these when the change touches [scripts/codex-harness.sh](../scripts/codex-harness.sh),
-[scripts/codex-session-start.sh](../scripts/codex-session-start.sh),
+Run these when the change touches [scripts/task-harness.sh](../scripts/task-harness.sh),
+[scripts/with-beam-lake-cache](../scripts/with-beam-lake-cache),
 [scripts/validate-defensive.sh](../scripts/validate-defensive.sh), or
 [scripts/extended-ci.py](../scripts/extended-ci.py).
 
@@ -912,7 +911,9 @@ The current GitHub Actions workflow maps to the testing surfaces like this:
   its stable release, on Linux and in full
   macOS mode. Combined macOS mode qualifies the repository-pinned version.
   Other RCs and superseded stable points qualify locally instead of receiving dedicated CI jobs.
-- `shell-lint`: [scripts/lint-shell.sh](../scripts/lint-shell.sh)
+- `shell-lint`: [scripts/lint-shell.sh](../scripts/lint-shell.sh),
+  [tests/test-task-harness.sh](../tests/test-task-harness.sh), and
+  [tests/test-beam-lake-cache.py](../tests/test-beam-lake-cache.py)
 
 ## Extended Fork CI
 
@@ -962,5 +963,3 @@ upstream PR checks.
 The main current gaps are:
 
 - search-style LSP coverage is correctness-heavy, but not yet a larger benchmark-style workload with much deeper branching pressure
-- Codex worktree-harness regressions are documented and runnable, but separate from the default
-  product CI lanes

@@ -52,23 +52,33 @@ These internal references have no public encoding and do not change numeric vers
 Start from the repo root and prefer dedicated worktrees for new tasks:
 
 ```bash
-./scripts/codex-harness.sh session start <task-id>
+./scripts/task-harness.sh start <task-id>
 ```
 
-That keeps new work off the primary checkout and matches the repository's default Codex workflow.
-By default, the harness uses `.codex-worktrees/lean-beam` inside the repo rather than `/tmp` or a
-home-global worktree root.
+That keeps new work off the primary checkout across Antigravity, Claude Code, Codex, and human
+sessions. By default, the harness uses `.worktrees` inside the primary checkout rather than `/tmp`
+or a home-global worktree root. Claude Code's `.claude/settings.json` hooks route built-in worktree
+creation and removal through the same script.
+
+Use the repository-shared Lake artifact cache for ordinary local builds so same-toolchain worktrees
+share hardlinked build outputs without changing artifact restoration policy:
+
+```bash
+./scripts/with-beam-lake-cache lake build
+```
 
 Important local scripts:
 
-- `scripts/codex-harness.sh`: start and manage dedicated task worktrees
-- `scripts/codex-session-start.sh`: lower-level helper used by the harness
+- `scripts/task-harness.sh`: start, adopt, inspect, and drop dedicated task worktrees
+- `scripts/with-beam-lake-cache`: share Lake artifact caches across same-toolchain worktrees
 - `scripts/validate-defensive.sh`: slower guarded validation in a cloned `/tmp` sandbox
 - `scripts/lean-beam`: installed wrapper entry point
 
 Preferred maintainer entrypoints:
 
-- new Codex task: `./scripts/codex-harness.sh session start <task-id>`
+- new task: `./scripts/task-harness.sh start <task-id>` (or `start --resume <task-id>`)
+- inspect worktrees: `./scripts/task-harness.sh list` or `./scripts/task-harness.sh check`
+- remove a clean finished worktree (preserving its branch): `./scripts/task-harness.sh drop <task-id>`
 - risky wrapper/install validation: `bash scripts/validate-defensive.sh`
 - public workflow checks: `lean-beam` and the skill docs
 - sandboxed repeated wrapper probes: `lean-beam serve`, then interrupt that foreground
@@ -120,7 +130,7 @@ include those files when reporting installation size.
 - `AGENTS.md` carries repo-specific agent instructions
 - this document is for maintainers working locally, whether the operator is a human or an AI; do not
   use it as a second source of truth for user-visible setup, status, or protocol behavior
-- the Codex harness scripts are maintainer tools, not public product surface
+- the task harness scripts are maintainer tools, not public product surface
 
 ## Change Discipline
 
