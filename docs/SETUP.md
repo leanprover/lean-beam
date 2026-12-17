@@ -238,7 +238,7 @@ For example, select two project toolchains in one invocation:
 To add a version while keeping the active Beam targets:
 
 ```bash
-./scripts/install-beam.sh --add-toolchain 4.37.0-rc1
+./scripts/install-beam.sh --add-toolchain 4.37.0
 ```
 
 Use `--add-custom-toolchain <name>` for an existing Elan link. Each retained SDK must still be

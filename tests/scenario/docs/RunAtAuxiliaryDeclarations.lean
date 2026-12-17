@@ -110,8 +110,16 @@ theorem postponedGoal (offset : Nat) : ∃ _f : Nat → Nat, True := by
 theorem dependentGoal (n : Nat) (xs : Fin n → Nat) : ∀ i : Fin n, xs i ≤ xs i + n := by
   intro i; exact Nat.le_add_right (xs i) n -- probe:dependent
 
+section
+-- The native_decide probe intentionally creates an axiom. Lean 4.38 requires an opt-in
+-- when committing the theorem. Older SDKs do not register this option for set_option.
+run_cmd Lean.Elab.Command.modifyScope fun scope =>
+  { scope with opts := scope.opts.setBool `trustEvalAsAxioms true }
+
 theorem nativeGoal : (List.range 20).foldl (· + ·) 0 = 190 := by
   rfl -- probe:native
+
+end
 
 theorem convGoal (f : Nat → Nat) : (fun x => f (0 + x) + 0) = f := by
   funext x; simp -- probe:conv
