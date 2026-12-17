@@ -1,0 +1,19 @@
+{
+  "name": "lean-beam",
+  "displayName": "Lean Beam",
+  "version": "0.2.0",
+  "description": "Check Lean proofs and inspect live proof states through Beam.",
+  "suggestedPrompts": [
+    "List remaining goals and sorrys in this Lean file with Beam.",
+    "Probe a candidate tactic at this proof position without editing the file on disk.",
+    "Checkpoint the edited dependency module with Beam and refresh its importer."
+  ],
+  "author": {
+    "name": "Lean FRO",
+    "url": "https://lean-fro.org"
+  },
+  "homepage": "https://github.com/leanprover/lean-beam",
+  "repository": "https://github.com/leanprover/lean-beam",
+  "license": "Apache-2.0",
+  "keywords": ["lean", "lean4", "proof-assistant", "formal-verification", "mcp"]
+}

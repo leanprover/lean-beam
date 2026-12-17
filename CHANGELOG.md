@@ -21,6 +21,11 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Added
 
+- Repository-hosted agent plugin packaging under `plugins/lean-beam/` (with Codex and Claude Code
+  marketplaces and an Antigravity plugin manifest) shipping the canonical `lean-beam` skill and
+  `lean-beam-mcp` stdio server, backed by `tests/test-plugin-package.py` in CI and the opt-in
+  multi-client launch test `tests/test-agent-plugins.py`
+  ([#408](https://github.com/leanprover/lean-beam/pull/408), @ejgallego).
 - Antigravity (`agy`) skill installation, MCP registration (`--agy`, `--agy-mcp`,
   `--agy-home`, `BEAM_AGY_HOME`), and `lean-beam doctor clients agy` inspection.
   Registration updates `mcp_config.json` atomically, preserves user settings, refuses

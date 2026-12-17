@@ -84,7 +84,12 @@ libuv investigation and fixes.
 
 Before updating an existing installation, follow [the upgrade guide](docs/MAINTENANCE.md#before-an-upgrade).
 
-Bundled binaries do not install an agent skill. For bundled Beam, install the
+For Codex, Claude Code, and Antigravity (`agy`), the
+[agent plugin](docs/SETUP.md#agent-plugins-codex-claude-code-and-antigravity) packages the Lean
+skill and MCP registration together. Beam must already be installed and available on the client's
+`PATH`.
+
+Bundled binaries do not install an agent skill. For bundled Beam without a plugin, install the
 [Lean agent skill](docs/SETUP.md#install-the-lean-skill-manually) from the matching Beam release,
 including its `references` directory, in your client's skill directory. To use MCP, register that
 toolchain's `bin/lean-beam-mcp` with your client; see [MCP setup](docs/SETUP.md#mcp-setup).

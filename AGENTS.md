@@ -103,6 +103,12 @@ details to `skills/lean-beam/references/` and shared MCP guidance to server inst
 description must still make its effects and important limits clear when read on its own. Stay within
 the budgets enforced by `tests/test-skill-budget.py` and `BeamTest.Broker.McpProjectionTest`.
 
+`plugins/lean-beam/skills/lean-beam/` mirrors `skills/lean-beam/` byte for byte (checked in CI by
+`tests/test-plugin-package.py`). Refresh it after skill edits with
+`rsync -a --delete skills/lean-beam/ plugins/lean-beam/skills/lean-beam/`, and bump the shared
+plugin manifest `version` when publishing plugin-only updates between Beam runtime releases so
+cached Claude Code installs receive them.
+
 ## Public Writing
 
 Docs, skill text, and PR descriptions should be readable without local worktree history or private
