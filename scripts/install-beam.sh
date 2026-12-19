@@ -245,7 +245,7 @@ Optional flags:
   --agy-home    Antigravity home directory (contains .gemini/config) for --agy and --agy-mcp
   --all-mcp     register Codex/Claude/Antigravity MCP and show OpenCode/Mistral Vibe MCP setup
   --mcp-toolset <full|core>
-                MCP toolset to register (default: full; core exposes 11 core tools)
+                MCP toolset to register (default: full; core exposes 12 tools)
   -h, --help    show this help
 
 Environment:

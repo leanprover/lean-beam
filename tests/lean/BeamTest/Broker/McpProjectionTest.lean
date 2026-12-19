@@ -85,6 +85,7 @@ private def requireSameOperationSurface
 private def checkToolNames : IO Unit := do
   let cases : Array (String × Beam.Mcp.ToolName) := #[
     ("beam_version", .beamVersion),
+    ("beam_skill", .beamSkill),
     ("beam_stats", .beamStats),
     ("beam_feedback_report", .beamFeedbackReport),
     ("lean_drop_workspace", .leanDropWorkspace),
@@ -134,7 +135,7 @@ private def checkToolDescriptors : IO Unit := do
   require "Lean operation tool names track shared operation surface"
     (Beam.Mcp.ToolName.leanOperationTools.size == Beam.Lean.Operation.all.size)
   require "tool names are server tools, cache eviction, plus shared Lean operations"
-    (Beam.Mcp.toolNames.size == Beam.Lean.Operation.all.size + 4)
+    (Beam.Mcp.toolNames.size == Beam.Lean.Operation.all.size + 5)
   for op in Beam.Lean.Operation.all do
     let projectedTool : Beam.Mcp.ToolName := .leanOperation op
     require s!"Lean operation {repr op} should derive MCP key from operation key"

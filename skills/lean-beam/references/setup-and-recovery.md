@@ -2,7 +2,7 @@
 
 Installation, sandbox permissions, and session ownership for `lean-beam`. Open this when setting up
 or configuring a session. For failed or stalled calls, unexpected approval, or abnormal shutdown,
-read [troubleshooting](troubleshooting.md) instead. The main skill covers everyday session commands.
+read [troubleshooting](troubleshooting.md) instead. The `guide` topic covers everyday session commands.
 
 ## Installation
 

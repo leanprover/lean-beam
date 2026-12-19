@@ -1,6 +1,6 @@
 # Lean Workflow Details
 
-Use this reference when a task needs details beyond the default loop in `SKILL.md`.
+Use this reference when a task needs details beyond the default loop in the `guide` topic.
 
 Error paths below use CLI notation (`error.data`). For MCP tool failures with `isError: true`, read
 the same fields under `structuredContent.data`; JSON-RPC transport errors use a separate envelope.

@@ -16,6 +16,7 @@ import Beam.Cli.Prune
 import Beam.Cli.LeanOperation
 import Beam.Cli.Project
 import Beam.Cli.Usage
+import Beam.Skill
 
 open Lean
 
@@ -273,6 +274,22 @@ private def dispatchCommand (installation : Installation) (opts : CliOptions) : 
       IO.println installation.usage
   | "version" :: [] | "--version" :: [] =>
       printVersion installation.cliIdentity
+  | ["skill", "--list"] =>
+      IO.println (String.intercalate "\n" Skill.topics)
+  | ["skill", "--json"] =>
+      printJsonLine (Json.mkObj [
+        ("identity", (← installation.cliIdentity).asJson),
+        ("default_topic", toJson Skill.defaultTopic),
+        ("topics", toJson Skill.topics)
+      ]) opts.jsonOutputFormat
+  | "skill" :: args =>
+      let topic ← match args with
+        | [] => pure Skill.defaultTopic
+        | [topic] => pure topic
+        | _ => throw (commandUsageFailure opts.args)
+      let some markdown := Skill.markdown? topic
+        | throw <| .usage "unknown skill topic. Run 'lean-beam skill --list' for available topics."
+      IO.print markdown
   | "toolchain-build-info" :: [] =>
       printJsonLine compilerBuildInfo opts.jsonOutputFormat
   | "prune" :: args =>

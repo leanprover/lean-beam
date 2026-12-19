@@ -12,6 +12,7 @@ namespace Beam.Cli
 def commandUsages : List (String × String) := [
   ("--version", "lean-beam --version"),
   ("version", "lean-beam version"),
+  ("skill", "lean-beam skill [TOPIC | --list | --json]"),
   ("serve", "lean-beam [--pretty] [--root PATH] [--session-dir DIR] serve"),
   ("run-at", "lean-beam [--pretty] [--root PATH] run-at <path> <version> <line> <character> [--profile] (--stdin | --text-file <path> | -- <text...> | <text...>)"),
   ("run-at-handle", "lean-beam [--pretty] [--root PATH] run-at-handle <path> <version> <line> <character> [--profile] (--stdin | --text-file <path> | -- <text...> | <text...>)"),
@@ -48,6 +49,7 @@ Command arguments such as Lean probe text remain opaque. -/
 def failureOutputForArgs : List String → FailureOutput
   | "--pretty" :: rest => failureOutputForArgs rest
   | "--root" :: _ :: rest | "--session-dir" :: _ :: rest => failureOutputForArgs rest
+  | "skill" :: _ => .text
   | "doctor" :: rest => if rest.contains "--json" then .json else .text
   | "--version" :: _ | "version" :: _ | "-h" :: _ | "--help" :: _ | "help" :: _ | "prune" :: _ => .text
   | _ => .jsonAndDiagnostic
@@ -82,13 +84,13 @@ def usage (maintenance : List String) : String :=
     "Optional --profile adds request-local re-elaboration timing; spans may overlap or be partial.",
     "Handles created with --profile require it on every continuation. Profiling #guard_msgs is unsupported.",
     "Place --profile before --stdin, --text-file, or --; a stray standalone --profile is a usage error when profiling is off.",
-    "See skills/lean-beam/references/profiling.md for timing scope and interpretation.",
+    "Run lean-beam skill profiling for timing scope and interpretation.",
     "For multiline text-carrying Lean probes, prefer --stdin or --text-file <path>; use -- before",
     "text that itself starts with --.",
     "JSON output is compact by default. --pretty is a global option; place it before the command",
     "for indented JSON.",
     "For handle-based commands, use --handle-file <path> when you do not want to inline handle json.",
-    "Wrapper commands require one live session owner. Start serve in a foreground process",
+    "Document commands require one live session owner. Start serve in a foreground process",
     "and keep it running across wrapper invocations; interrupt it or run stop when finished.",
     "Abnormal session state remains fenced until recover --generation ID quarantines that record.",
     "Beam does not upload or submit feedback. Use feedback-report to print a pasteable report",
@@ -106,7 +108,7 @@ def usage (maintenance : List String) : String :=
     "Wrapper diagnostics and progress are human-facing on stderr.",
     "Set BEAM_DEBUG_TEXT=1 to print the exact escaped text and UTF-8 bytes sent for text-carrying",
     "Lean probe requests.",
-    "For the Lean workflow contract and anti-patterns, see skills/lean-beam/SKILL.md."
+    "Run lean-beam skill for this CLI's Lean workflow or lean-beam skill --list for topics."
   ]
 
 end Beam.Cli

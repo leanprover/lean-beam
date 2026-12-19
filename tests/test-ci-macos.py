@@ -97,7 +97,7 @@ class MacOSCoverageTest(unittest.TestCase):
 
     def test_verified_source_uses_platform_profile(self):
         for path in ["Beam/Probe.lean", "native/control_dir.c",
-                     "scripts/install-beam.sh"]:
+                     "scripts/install-beam.sh", "skills/lean-beam/references/guide.md"]:
             with self.subTest(path=path):
                 self.git("reset", "--hard", self.base)
                 self.write(path, "changed\n")

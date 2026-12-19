@@ -146,9 +146,14 @@ target beamInstallerPolicy (pkg) : Unit := do
     inputBinFile (pkg.dir / file)
   return (Job.collectArray inputs).map fun _ => ()
 
+/-- Rebuild embedded guidance when a topic changes, even without Lean source edits. -/
+target beamSkillPages (pkg) : Unit := do
+  let pages ← inputDir (pkg.dir / "skills/lean-beam/references") false (·.extension == some "md")
+  return pages.map fun _ => ()
+
 lean_lib Beam where
   defaultFacets := #[`shared]
-  extraDepTargets := #[`beamInstallerPolicy]
+  extraDepTargets := #[`beamInstallerPolicy, `beamSkillPages]
   moreLinkObjs := #[beamControlDirObj, beamProcessJobObj]
 
 lean_lib BeamTest where

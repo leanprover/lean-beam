@@ -15,6 +15,7 @@ namespace BeamTest.Broker.McpAdmissionTest
 private def checkClassification : IO Unit := do
   require "drop is workspace control"
     (classify "tools/call" (some .leanDropWorkspace) == .workspaceControl)
+  require "beam_skill is observation" (classify "tools/call" (some .beamSkill) == .observation)
   require "beam_version is observation" (classify "tools/call" (some .beamVersion) == .observation)
   require "beam_stats is observation" (classify "tools/call" (some .beamStats) == .observation)
   require "ping is observation" (classify "ping" none == .observation)

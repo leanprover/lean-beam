@@ -409,6 +409,8 @@ def qualify(args, lean_prefix, scratch):
     filesystem_root = Path(scratch.anchor)
     assert not any((filesystem_root / marker).exists()
                    for marker in ["lakefile.toml", "lakefile.lean", "lean-toolchain"])
+    guide = run([beam, "skill"], cwd=filesystem_root, env=env)
+    assert guide.stdout == (REPO / "skills/lean-beam/references/guide.md").read_text(encoding="utf-8")
     unrooted = run([beam, "doctor"], cwd=filesystem_root, env=env, ok=False)
     assert unrooted.returncode != 0 and "could not infer" in unrooted.stderr, unrooted
     check_native_cli_usage(beam, env, management_commands)

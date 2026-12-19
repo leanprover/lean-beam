@@ -226,6 +226,7 @@ private def requireToolDescription (tools : Array Json) (name : String) : IO Str
 
 private def readOnlyToolNames : Array String := #[
   "beam_version",
+  "beam_skill",
   "beam_stats",
   "lean_run_at",
   "lean_hover",
@@ -327,7 +328,7 @@ private def requireSchemaRequiredFields
 
 private def checkToolDescriptionContracts (tools : Array Json) : IO Unit := do
   -- Transport-wide rules live once in the server instructions, not in every tool description.
-  for rule in [Beam.Lean.sourceFileInvariant, "_meta.progressToken", "workspace descriptor"] do
+  for rule in [Beam.Lean.sourceFileInvariant, "_meta.progressToken", "workspace descriptor", "beam_skill"] do
     require s!"MCP server instructions should state '{rule}'"
       (Beam.Mcp.serverInstructions.contains rule)
   for tool in tools do
@@ -378,6 +379,7 @@ private def checkToolsListShape : IO Unit := do
 
   let schemaCases : Array (String × Array String) := #[
     ("beam_version", #[]),
+    ("beam_skill", #[]),
     ("beam_stats", #[]),
     ("beam_feedback_report", Beam.Feedback.requiredInputFields.push "workspace"),
     ("lean_drop_workspace", #["workspace"]),
@@ -1834,10 +1836,10 @@ private def checkCoreToolset : IO Unit := do
   let coreToolsResult := Beam.Mcp.toolsListResultFor .core
   let coreToolsJson ← requireObjVal "core tools/list result" "tools" coreToolsResult
   let coreTools ← requireJsonArray "core tools/list tools" coreToolsJson
-  require "core toolset exposes 11 core tools" (coreTools.size == 11)
+  require "core toolset exposes 12 core tools" (coreTools.size == 12)
   let hasCoreTool (name : String) : Bool :=
     coreTools.any fun tool => (tool.getObjValAs? String "name").toOption == some name
-  for expected in #["beam_version", "lean_sync", "lean_update", "lean_refresh", "lean_run_at",
+  for expected in #["beam_version", "beam_skill", "lean_sync", "lean_update", "lean_refresh", "lean_run_at",
       "lean_goals", "lean_todo", "lean_save", "lean_close_save", "lean_close",
       "lean_drop_workspace"] do
     require s!"core toolset exposes {expected}" (hasCoreTool expected)
