@@ -133,7 +133,7 @@ structure Options where
     name := Beam.Version.mcpServerName
     mcpProtocol? := some Beam.Version.mcpProtocolVersion
   }
-  toolset : Toolset := .full
+  toolset : Toolset := .core
 
 def Internal.traceEnabled (envName : String) : IO Bool := do
   match ← IO.getEnv envName with

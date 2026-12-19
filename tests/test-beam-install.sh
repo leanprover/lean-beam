@@ -1449,14 +1449,14 @@ assert_not_exists "$VIBE_HOME/config.toml"
 assert_agy_mcp_entry() {
   local config_path="$1"
   local expected_command="$2"
-  local expected_toolset="${3:-full}"
+  local expected_toolset="${3:-core}"
   assert_file "$config_path"
   python3 - "$config_path" "$expected_command" "$expected_toolset" <<'PY'
 import json, sys
 config = json.loads(open(sys.argv[1], encoding="utf-8").read())
 expected = {"command": sys.argv[2], "disabled": False}
-if sys.argv[3] == "core":
-    expected["args"] = ["--toolset", "core"]
+if sys.argv[3] == "full":
+    expected["args"] = ["--toolset", "full"]
 assert config["mcpServers"]["lean-beam"] == expected, config
 PY
 }
@@ -1567,53 +1567,53 @@ assert_contains_literal "$opencode_mcp_transcript" "command            $installe
 assert_not_exists "$OPENCODE_CONFIG_DIR/opencode.json"
 remove_tmp_file "$opencode_mcp_transcript"
 
-core_codex_home="$tmp_root/codex-core-sandbox"
-core_codex_stub_log="$tmp_root/mcp-stubs-core-codex.log"
-run_step "register Codex MCP with --mcp-toolset core" \
-  beam_install_run_with_mcp_stubs "$mcp_stub_bin" "$core_codex_stub_log" \
-    --toolchain "$toolchain" --codex-mcp --mcp-toolset core --codex-home "$core_codex_home"
-assert_contains_literal "$core_codex_stub_log" \
-  "codex|mcp|add|lean-beam|--|$installed_mcp|--toolset|core|CODEX_HOME=$core_codex_home"
-assert_contains_literal "$core_codex_home/config.toml" 'args = ["--toolset", "core"]'
-assert_contains_literal "$core_codex_home/config.toml" 'supports_parallel_tool_calls = true'
+full_codex_home="$tmp_root/codex-full-sandbox"
+full_codex_stub_log="$tmp_root/mcp-stubs-full-codex.log"
+run_step "register Codex MCP with --mcp-toolset full" \
+  beam_install_run_with_mcp_stubs "$mcp_stub_bin" "$full_codex_stub_log" \
+    --toolchain "$toolchain" --codex-mcp --mcp-toolset full --codex-home "$full_codex_home"
+assert_contains_literal "$full_codex_stub_log" \
+  "codex|mcp|add|lean-beam|--|$installed_mcp|--toolset|full|CODEX_HOME=$full_codex_home"
+assert_contains_literal "$full_codex_home/config.toml" 'args = ["--toolset", "full"]'
+assert_contains_literal "$full_codex_home/config.toml" 'supports_parallel_tool_calls = true'
 
-core_claude_home="$tmp_root/claude-core-sandbox"
-core_claude_config="$core_claude_home/.claude.json"
-core_claude_stub_log="$tmp_root/mcp-stubs-core-claude.log"
-run_step "register Claude MCP with --mcp-toolset core" \
-  beam_install_run_with_mcp_stubs "$mcp_stub_bin" "$core_claude_stub_log" \
-    --toolchain "$toolchain" --claude-mcp --mcp-toolset core --claude-mcp-config "$core_claude_config"
-assert_contains_literal "$core_claude_stub_log" \
-  "claude|mcp|add|--scope|user|lean-beam|--|$installed_mcp|--toolset|core|HOME=$core_claude_home"
-assert_contains_literal "$core_claude_config" '"args": ["--toolset", "core"]'
+full_claude_home="$tmp_root/claude-full-sandbox"
+full_claude_config="$full_claude_home/.claude.json"
+full_claude_stub_log="$tmp_root/mcp-stubs-full-claude.log"
+run_step "register Claude MCP with --mcp-toolset full" \
+  beam_install_run_with_mcp_stubs "$mcp_stub_bin" "$full_claude_stub_log" \
+    --toolchain "$toolchain" --claude-mcp --mcp-toolset full --claude-mcp-config "$full_claude_config"
+assert_contains_literal "$full_claude_stub_log" \
+  "claude|mcp|add|--scope|user|lean-beam|--|$installed_mcp|--toolset|full|HOME=$full_claude_home"
+assert_contains_literal "$full_claude_config" '"args": ["--toolset", "full"]'
 
-core_vibe_transcript="$tmp_root/vibe-mcp-core-transcript"
-run_step "show Mistral Vibe MCP setup with --mcp-toolset core" \
+full_vibe_transcript="$tmp_root/vibe-mcp-full-transcript"
+run_step "show Mistral Vibe MCP setup with --mcp-toolset full" \
   bash "$source_checkout/scripts/install-beam.sh" --dont-ask --toolchain "$toolchain" \
-    --vibe-mcp --mcp-toolset core >"$core_vibe_transcript" 2>&1
-assert_contains_literal "$core_vibe_transcript" 'args = ["--toolset", "core"]'
+    --vibe-mcp --mcp-toolset full >"$full_vibe_transcript" 2>&1
+assert_contains_literal "$full_vibe_transcript" 'args = ["--toolset", "full"]'
 assert_not_exists "$VIBE_HOME/config.toml"
-remove_tmp_file "$core_vibe_transcript"
+remove_tmp_file "$full_vibe_transcript"
 
-core_agy_home="$tmp_root/agy-core-sandbox"
-core_agy_stub_log="$tmp_root/mcp-stubs-core-agy.log"
-run_step "register Antigravity MCP with custom home and --mcp-toolset core" \
-  beam_install_run_with_mcp_stubs "$mcp_stub_bin" "$core_agy_stub_log" \
-    --toolchain "$toolchain" --agy-mcp --mcp-toolset core --agy-home "$core_agy_home" <&-
-assert_not_exists "$core_agy_stub_log"
-assert_agy_mcp_entry "$core_agy_home/.gemini/config/mcp_config.json" "$installed_mcp" core
-run_step "switch Antigravity MCP back to --mcp-toolset full" \
-  beam_install_run_with_mcp_stubs "$mcp_stub_bin" "$core_agy_stub_log" \
-    --toolchain "$toolchain" --agy-mcp --mcp-toolset full --agy-home "$core_agy_home" <&-
-assert_not_exists "$core_agy_stub_log"
-assert_agy_mcp_entry "$core_agy_home/.gemini/config/mcp_config.json" "$installed_mcp" full
+full_agy_home="$tmp_root/agy-full-sandbox"
+full_agy_stub_log="$tmp_root/mcp-stubs-full-agy.log"
+run_step "register Antigravity MCP with custom home and --mcp-toolset full" \
+  beam_install_run_with_mcp_stubs "$mcp_stub_bin" "$full_agy_stub_log" \
+    --toolchain "$toolchain" --agy-mcp --mcp-toolset full --agy-home "$full_agy_home" <&-
+assert_not_exists "$full_agy_stub_log"
+assert_agy_mcp_entry "$full_agy_home/.gemini/config/mcp_config.json" "$installed_mcp" full
+run_step "switch Antigravity MCP back to --mcp-toolset core" \
+  beam_install_run_with_mcp_stubs "$mcp_stub_bin" "$full_agy_stub_log" \
+    --toolchain "$toolchain" --agy-mcp --mcp-toolset core --agy-home "$full_agy_home" <&-
+assert_not_exists "$full_agy_stub_log"
+assert_agy_mcp_entry "$full_agy_home/.gemini/config/mcp_config.json" "$installed_mcp" core
 
-core_opencode_transcript="$tmp_root/opencode-mcp-core-transcript"
-run_step "show OpenCode MCP setup with --mcp-toolset core" \
+full_opencode_transcript="$tmp_root/opencode-mcp-full-transcript"
+run_step "show OpenCode MCP setup with --mcp-toolset full" \
   bash "$source_checkout/scripts/install-beam.sh" --dont-ask --toolchain "$toolchain" \
-    --opencode-mcp --mcp-toolset core >"$core_opencode_transcript" 2>&1
-assert_contains_literal "$core_opencode_transcript" "command            $installed_mcp --toolset core"
-remove_tmp_file "$core_opencode_transcript"
+    --opencode-mcp --mcp-toolset full >"$full_opencode_transcript" 2>&1
+assert_contains_literal "$full_opencode_transcript" "command            $installed_mcp --toolset full"
+remove_tmp_file "$full_opencode_transcript"
 
 invalid_toolset_err="$(mktemp "$tmp_root/invalid-mcp-toolset-XXXXXX")"
 if (

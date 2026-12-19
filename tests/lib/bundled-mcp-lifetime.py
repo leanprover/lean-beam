@@ -19,7 +19,7 @@ spec.loader.exec_module(module)
 
 def connect(server, project, env, modern, label):
     client = module.McpClient(project, project, 30, label=label,
-                              server_command=[str(server)], extra_env=env)
+                              server_command=[str(server), "--toolset", "full"], extra_env=env)
     if modern:
         response = client.modern_request("server/discover")
     else:

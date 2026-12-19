@@ -202,6 +202,7 @@ class McpClient:
         extra_env=None,
         server_command=None,
         shutdown_timeout=5,
+        toolset="full",
     ):
         self.repo_root = repo_root
         self.project_root = project_root
@@ -231,6 +232,8 @@ class McpClient:
             exe = installation / "bin/lean-beam-mcp"
             require(exe.is_file(), f"missing constructed MCP companion: {exe}")
             cmd = [str(exe)]
+            if toolset is not None:
+                cmd.extend(["--toolset", str(toolset)])
         env = os.environ.copy()
         if extra_env is not None:
             env.update({str(key): str(value) for key, value in extra_env.items()})
@@ -1126,6 +1129,43 @@ def run_iteration(client, suffix):
     require("readiness" in refreshed, f"lean_refresh did not return readiness: {refreshed}")
     client.call_tool("lean_close", {"path": "PositionEmptyLine.lean"})
     client.call_tool("lean_close", {"path": "GoalSmoke.lean"})
+
+
+def run_default_core_toolset_smoke(repo_root, fixture_root, timeout):
+    with tempfile.TemporaryDirectory(prefix="lean-beam-mcp-default-core-") as tmp:
+        project_root = Path(tmp) / "project"
+        copy_project_fixture(fixture_root, project_root)
+        client = McpClient(repo_root, project_root, timeout, label="default-core", toolset=None)
+        try:
+            client.initialize()
+            tools = expect_result(client.request("tools/list")).get("tools")
+            names = {tool.get("name") for tool in tools}
+            expected_core = {
+                "beam_version",
+                "lean_drop_workspace",
+                "lean_run_at",
+                "lean_goals",
+                "lean_todo",
+                "lean_update",
+                "lean_sync",
+                "lean_refresh",
+                "lean_save",
+                "lean_close_save",
+                "lean_close",
+            }
+            require(
+                names == expected_core,
+                f"default lean-beam-mcp startup must expose core toolset {sorted(expected_core)}, got {sorted(names)}",
+            )
+            expect_error_message_contains(
+                client.request("tools/call", {"name": "beam_stats", "arguments": {}}),
+                -32602,
+                "not enabled in the 'core' MCP toolset",
+            )
+            version = client.call_tool("beam_version")
+            require(version.get("name") == "lean-beam-mcp", f"default core beam_version mismatch: {version}")
+        finally:
+            client.close()
 
 
 def run_modern_protocol_smoke(repo_root, fixture_root, timeout):
@@ -4114,6 +4154,7 @@ def main():
         run_stateless_workspace_matrix(repo_root, fixture_root, args.timeout)
         run_workspace_pipe_cleanup(repo_root, fixture_root, args.timeout)
         return
+    run_default_core_toolset_smoke(repo_root, fixture_root, args.timeout)
     run_modern_protocol_smoke(repo_root, fixture_root, args.timeout)
     run_process_identity_snapshot(repo_root, args.timeout)
     for cycle in range(args.restart_cycles):
