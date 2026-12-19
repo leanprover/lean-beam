@@ -941,6 +941,23 @@ clean long-path receipt exceeds the pre-reserved slot under saturation, Beam emi
 `lean_refresh` are not silently compacted on stdout saturation; live notification overflow is
 reported separately under `_meta["lean-beam/output"].diagnostics_omitted`.
 
+Other high-fanout public result arrays share the same 16 KiB compact JSON budget across CLI and MCP:
+
+- `proof_state.goals` (across `lean_run_at`, `lean_run_at_handle`, `lean_run_with`,
+  `lean_run_with_linear`, `lean_goals`, and `lean_todo`) caps its JSON array at 16 KiB and reports
+  `proof_state.omitted` when trailing goals are dropped. An individually oversized leading goal is
+  clipped in place (`truncated: true`, with `omitted_hyps` when trailing hypotheses are dropped) so
+  a non-empty proof state never degrades to `goals: []`.
+- `messages` on `lean_run_at` / `lean_run_at_handle` / `lean_run_with` / `lean_run_with_linear`
+  caps each message `text` at 2 KiB (70/30 head+tail truncation, setting `truncated: true`) and the
+  `messages` array at 16 KiB, prioritizing errors > warnings > info while preserving original order
+  and reporting `omitted_messages` when messages are dropped.
+- `lean_workspace_symbols` prioritizes symbols under the workspace root URI ahead of imported
+  library symbols, caps `value` at 50 items and 16 KiB, and reports `omitted` when truncated.
+- `lean_document_symbols` caps `value` at 16 KiB (trimming an oversized top-level symbol's
+  `children` with `truncated: true` and `omitted_children` when needed) and reports `omitted` when
+  trailing symbols are dropped.
+
 The active log level applies after the diagnostic filter and never suppresses
 `notifications/progress` or fields in the final result. The legacy server starts at `debug`, so all
 otherwise-selected log events are enabled until the client changes the level. Modern requests that

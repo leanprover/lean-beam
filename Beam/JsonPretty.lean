@@ -30,6 +30,7 @@ private def jsonFieldPriority : String -> Nat
   | "version" => 11
   | "success" => 12
   | "messages" => 13
+  | "omitted_messages" => 13
   | "traces" => 14
   | "proof_state" => 15
   | "next_handle" => 16

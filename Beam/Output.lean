@@ -9,6 +9,7 @@ import Beam.JsonFields
 import Beam.CommandInvocation
 import Beam.Broker.Errors
 import Beam.Broker.Protocol
+import Beam.Broker.SyncResult
 import Beam.Broker.OpenDocs
 import Beam.Workspace.Protocol
 import Beam.LSP.Save
@@ -81,11 +82,79 @@ def ofRequest (request : Beam.Broker.Request) : Operation :=
 
 end Operation
 
-/-- One normalized public runAt message. -/
-private def runAtMessageJson (message : Beam.LSP.RunAt.Message) : Json := Json.mkObj [
-  ("severity", toJson message.severity),
-  ("text", toJson message.text)
-]
+/-- Compact public JSON byte budget for `proof_state.goals` across `runAt`, `runWith`, `goals`,
+and `todo` items so tactic fan-out cannot flood caller contexts. -/
+def maxProofStateBytes : Nat :=
+  16 * 1024
+
+/-- Compact public JSON byte budget for `runAt`/`runWith` `messages` arrays. -/
+def maxRunAtMessagesBytes : Nat :=
+  16 * 1024
+
+/-- Per-message JSON string byte budget (including quotes) for `runAt`/`runWith` messages. -/
+def maxRunAtMessageBytes : Nat :=
+  2 * 1024
+
+/-- Compact public JSON byte budget for `workspace_symbols` and `document_symbols` arrays. -/
+def maxSymbolListBytes : Nat :=
+  16 * 1024
+
+/-- Maximum items retained in one `workspace_symbols` response before reporting `omitted`. -/
+def maxWorkspaceSymbols : Nat :=
+  50
+
+private def clipText (maxJsonBytes : Nat) (text : String) : String × Bool :=
+  match Beam.Broker.truncateMessageToJsonBytes maxJsonBytes text with
+  | some pair => pair
+  | none => (text, false)
+
+/-- One normalized public runAt message, with optional head+tail clipping. -/
+private def runAtMessageJson (message : Beam.LSP.RunAt.Message)
+    (maxMessageBytes : Nat := maxRunAtMessageBytes) : Json :=
+  let (text, truncated) := clipText maxMessageBytes message.text
+  Json.mkObj <|
+    [("severity", toJson message.severity), ("text", toJson text)] ++
+    (if truncated then [("truncated", toJson true)] else [])
+
+private def runAtMessagePriority (severity : Lean.MessageSeverity) : Nat :=
+  match severity with
+  | .error => 0
+  | .warning => 1
+  | .information => 2
+
+private def boundRunAtMessages
+    (messages : Array Beam.LSP.RunAt.Message)
+    (maxItemsBytes : Nat := maxRunAtMessagesBytes)
+    (maxMessageBytes : Nat := maxRunAtMessageBytes) : Array Json × Nat := Id.run do
+  if messages.isEmpty then
+    return (#[], 0)
+  let prepared : Array (Nat × Nat × Json × Nat) := Id.run do
+    let mut out := #[]
+    let mut i := 0
+    for msg in messages do
+      let item := runAtMessageJson msg maxMessageBytes
+      out := out.push (i, runAtMessagePriority msg.severity, item, item.compress.utf8ByteSize)
+      i := i + 1
+    return out
+  let mut totalBytes := 2
+  let mut first := true
+  for (_, _, _, itemBytes) in prepared do
+    totalBytes := totalBytes + (if first then 0 else 1) + itemBytes
+    first := false
+  if totalBytes <= maxItemsBytes then
+    return (prepared.map (fun (_, _, item, _) => item), 0)
+  -- Prioritize errors > warnings > info when packing under budget, then restore producer order.
+  let prioritized := prepared.qsort fun (i, pa, _, _) (j, pb, _, _) =>
+    if pa != pb then pa < pb else i < j
+  let mut keptIndexed : Array (Nat × Json) := #[]
+  let mut usedBytes := 2
+  for (idx, _, item, itemBytes) in prioritized do
+    let sep := if keptIndexed.isEmpty then 0 else 1
+    if usedBytes + sep + itemBytes <= maxItemsBytes then
+      keptIndexed := keptIndexed.push (idx, item)
+      usedBytes := usedBytes + sep + itemBytes
+  let kept := (keptIndexed.qsort fun (i, _) (j, _) => i < j).map (·.2)
+  return (kept, prepared.size - kept.size)
 
 private def goalHypJson (hyp : Beam.LSP.Lib.GoalHyp) : Json := Json.mkObj <|
   [("names", toJson hyp.names), ("type", toJson hyp.type)] ++
@@ -103,9 +172,151 @@ private def goalJson (goal : Beam.LSP.Lib.Goal) : Json := Json.mkObj <|
     ("hyps", Json.arr <| goal.hyps.map goalHypJson)
   ]
 
-private def proofStateJson (proofState : Beam.LSP.Lib.ProofState) : Json := Json.mkObj [
-  ("goals", Json.arr <| proofState.goals.map goalJson)
-]
+/-- Fit an individually oversized leading goal within `maxGoalBytes` so a non-empty proof state
+never degrades to `goals: []` (which callers interpret as a closed proof). -/
+private def fitOversizedGoal (maxGoalBytes : Nat) (goal : Beam.LSP.Lib.Goal) : Json := Id.run do
+  let clippedName? := goal.userName?.map fun name => (clipText (min 512 (max (maxGoalBytes / 8) 64)) name).1
+  let (clippedPrefix, _) := clipText (min 128 (max (maxGoalBytes / 16) 32)) goal.goalPrefix
+  let headerFields :=
+    (match clippedName? with
+    | some name => [("user_name", toJson name)]
+    | none => []) ++
+    [
+      ("goal_prefix", toJson clippedPrefix),
+      ("truncated", toJson true)
+    ]
+  -- Measure skeleton with empty target "" (2 quote bytes) and omitted_hyps worst-case count.
+  let emptySkeletonBytes :=
+    (Json.mkObj (headerFields ++ [
+      ("target", toJson ""),
+      ("hyps", Json.arr #[]),
+      ("omitted_hyps", toJson goal.hyps.size)
+    ])).compress.utf8ByteSize
+  let availAfterSkeleton := if maxGoalBytes > emptySkeletonBytes then maxGoalBytes - emptySkeletonBytes + 2 else 2
+  let targetCap := if goal.hyps.isEmpty then availAfterSkeleton else min (availAfterSkeleton / 2) 4096
+  let (clippedTarget, _) := clipText (min availAfterSkeleton (max targetCap 256)) goal.target
+  let baseFields := headerFields ++ [("target", toJson clippedTarget)]
+  let skeletonBytes :=
+    (Json.mkObj (baseFields ++ [("hyps", Json.arr #[]), ("omitted_hyps", toJson goal.hyps.size)])).compress.utf8ByteSize
+  let mut keptHyps : Array Json := #[]
+  let mut usedBytes := skeletonBytes
+  for hyp in goal.hyps do
+    let (clippedType, _) := clipText 1024 hyp.type
+    let clippedVal? := hyp.value?.map fun v => (clipText 512 v).1
+    let hypJ := goalHypJson { hyp with type := clippedType, value? := clippedVal? }
+    let hBytes := hypJ.compress.utf8ByteSize
+    let sep := if keptHyps.isEmpty then 0 else 1
+    if usedBytes + sep + hBytes <= maxGoalBytes then
+      keptHyps := keptHyps.push hypJ
+      usedBytes := usedBytes + sep + hBytes
+    else
+      break
+  let omittedHyps := goal.hyps.size - keptHyps.size
+  Json.mkObj <|
+    baseFields ++
+    [("hyps", Json.arr keptHyps)] ++
+    (if omittedHyps > 0 then [("omitted_hyps", toJson omittedHyps)] else [])
+
+def proofStateJson (proofState : Beam.LSP.Lib.ProofState)
+    (maxBytes : Nat := maxProofStateBytes) : Json := Id.run do
+  let rendered := proofState.goals.map goalJson
+  if rendered.isEmpty then
+    return Json.mkObj [("goals", Json.arr #[])]
+  let mut kept : Array Json := #[]
+  let mut usedBytes := 2
+  for item in rendered do
+    let itemBytes := item.compress.utf8ByteSize
+    let sep := if kept.isEmpty then 0 else 1
+    if usedBytes + sep + itemBytes <= maxBytes then
+      kept := kept.push item
+      usedBytes := usedBytes + sep + itemBytes
+    else
+      break
+  if kept.isEmpty then
+    if let some first := proofState.goals[0]? then
+      let firstBudget := if maxBytes > 2 then maxBytes - 2 else maxBytes
+      kept := #[fitOversizedGoal firstBudget first]
+  let omitted := rendered.size - kept.size
+  Json.mkObj <|
+    [("goals", Json.arr kept)] ++
+    (if omitted > 0 then [("omitted", toJson omitted)] else [])
+
+/-- Trim a single oversized symbol object (`DocumentSymbol` or `SymbolInformation`) by clipping
+oversized string fields and, if present, trimming its `children` array so a large leading symbol
+does not collapse to an empty symbol list. -/
+private def fitOversizedSymbol (maxBytes : Nat) (item : Json) : Option Json := Id.run do
+  let .obj fields := item | return none
+  let mut fields := fields
+  for (fieldName, cap) in #[("name", 512), ("detail", 512), ("containerName", 512)] do
+    if let some (.str value) := fields.get? fieldName then
+      let (clipped, _) := clipText cap value
+      fields := fields.insert fieldName (.str clipped)
+  fields := fields.insert "truncated" (.bool true)
+  match fields.get? "children" with
+  | some (.arr children) =>
+      let baseObj := Json.obj ((fields.insert "children" (.arr #[])).insert
+        "omitted_children" (toJson children.size))
+      let skeletonBytes := baseObj.compress.utf8ByteSize
+      if skeletonBytes > maxBytes then
+        return none
+      let mut kept : Array Json := #[]
+      let mut usedBytes := skeletonBytes
+      for child in children do
+        let cBytes := child.compress.utf8ByteSize
+        let sep := if kept.isEmpty then 0 else 1
+        if usedBytes + sep + cBytes <= maxBytes then
+          kept := kept.push child
+          usedBytes := usedBytes + sep + cBytes
+        else
+          break
+      let omittedChildren := children.size - kept.size
+      let finalFields := fields.insert "children" (.arr kept)
+      let finalFields :=
+        if omittedChildren > 0 then finalFields.insert "omitted_children" (toJson omittedChildren)
+        else finalFields
+      return some (Json.obj finalFields)
+  | _ =>
+      let candidate := Json.obj fields
+      if candidate.compress.utf8ByteSize <= maxBytes then
+        return some candidate
+      else
+        return none
+
+/-- Bound a symbol list (`workspace_symbols` / `document_symbols`) to compact public JSON bytes
+and an optional item count limit. Leaves arrays that fit within bounds unchanged. -/
+def projectSymbolList
+    (json : Json)
+    (maxBytes : Nat := maxSymbolListBytes)
+    (maxItems? : Option Nat := none) : Json := Id.run do
+  let .arr items := json | return json
+  if items.isEmpty then
+    return .arr items
+  let limit := maxItems?.getD items.size
+  let mut kept : Array Json := #[]
+  let mut usedBytes := 2
+  for item in items do
+    if kept.size >= limit then
+      break
+    let itemBytes := item.compress.utf8ByteSize
+    let sep := if kept.isEmpty then 0 else 1
+    if usedBytes + sep + itemBytes <= maxBytes then
+      kept := kept.push item
+      usedBytes := usedBytes + sep + itemBytes
+    else
+      break
+  let mut wasTrimmed := false
+  if kept.isEmpty then
+    if let some first := items[0]? then
+      if let some trimmed := fitOversizedSymbol (maxBytes - 2) first then
+        kept := #[trimmed]
+        wasTrimmed := true
+  if kept.size == items.size then
+    return if wasTrimmed then .arr kept else .arr items
+  let omitted := items.size - kept.size
+  return Json.mkObj [
+    ("value", Json.arr kept),
+    ("omitted", toJson omitted)
+  ]
 
 private structure RunAtBrokerResult where
   success : Bool := true
@@ -184,21 +395,24 @@ private def profileJson (profile : Beam.LSP.RunAt.Profile.Result) : Json := Id.r
     ("truncated", toJson profile.truncated)
   ]
 
-private def runAtResultJson (result : RunAtBrokerResult) : Json := Json.mkObj <|
-  [
-    ("success", toJson result.success),
-    ("messages", Json.arr <| result.messages.map runAtMessageJson),
-    ("traces", toJson result.traces)
-  ] ++
-  (match result.proofState? with
-  | some proofState => [("proof_state", proofStateJson proofState)]
-  | none => []) ++
-  (match result.profile? with
-  | some profile => [("profile", profileJson profile)]
-  | none => []) ++
-  (match result.handle? with
-  | some handle => [("next_handle", toJson handle)]
-  | none => [])
+private def runAtResultJson (result : RunAtBrokerResult) : Json :=
+  let (messages, omittedMessages) := boundRunAtMessages result.messages
+  Json.mkObj <|
+    [
+      ("success", toJson result.success),
+      ("messages", Json.arr messages)
+    ] ++
+    (if omittedMessages > 0 then [("omitted_messages", toJson omittedMessages)] else []) ++
+    [("traces", toJson result.traces)] ++
+    (match result.proofState? with
+    | some proofState => [("proof_state", proofStateJson proofState)]
+    | none => []) ++
+    (match result.profile? with
+    | some profile => [("profile", profileJson profile)]
+    | none => []) ++
+    (match result.handle? with
+    | some handle => [("next_handle", toJson handle)]
+    | none => [])
 
 /-- Project a broker diagnostic onto the transport-neutral diagnostic representation. -/
 def diagnosticJson (diagnostic : Beam.Broker.StreamDiagnostic) : Json := Json.mkObj <|
@@ -918,9 +1132,13 @@ def projectResult (operation : Operation) (json : Json) : Except OutputError Jso
         decodeResult "save" json saveResultJson
     | .goals =>
         decodeResult "goals" json proofStateJson
+    | .documentSymbols =>
+        pure <| projectSymbolList json maxSymbolListBytes none
+    | .workspaceSymbols =>
+        pure <| projectSymbolList json maxSymbolListBytes (some maxWorkspaceSymbols)
     | .stats | .openDocs => throw <| OutputError.invalidResult "result operation requires explicit workspace scope"
     | .ensure | .cancel | .updateFile | .close | .hover | .signatureHelp | .definition
-    | .references | .documentSymbols | .workspaceSymbols | .release | .initWorkspace
+    | .references | .release | .initWorkspace
     | .listWorkspaces | .dropWorkspace | .shutdown => pure json
 
 /--
