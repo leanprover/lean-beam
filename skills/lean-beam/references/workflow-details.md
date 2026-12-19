@@ -19,9 +19,10 @@ the same fields under `structuredContent.data`; JSON-RPC transport errors use a 
   the end of a simple tactic, Lean usually selects the after-state.
 - At an unfilled `sorry`, `_`, or `?x`, the probe runs tactics against that placeholder's goal
   (use `exact t` for a term). Only that placeholder's type is checked.
-- Probes check text against the selected goal without running declaration-level termination checks,
-  so a probe referencing the enclosing declaration can succeed even when the real edit fails; always
-  confirm with a real edit and `sync`.
+- Probes check text against the selected goal without running declaration-level termination checks;
+  text that uses the declaration being proved, or another member of its `mutual` block, returns
+  `success: false` with a message naming that declaration, even when the recursion is valid. Make
+  the edit and `sync` instead.
 
 Example `BeamRunAtProbe.lean`:
 
