@@ -31,9 +31,10 @@ def main() -> int:
         failed = True
     for ref in sorted(REFERENCES_DIR.glob("*.md")):
         ref_size = len(ref.read_bytes())
-        if ref_size > REFERENCE_BUDGET_BYTES:
+        budget = SKILL_BUDGET_BYTES if ref.name == "guide.md" else REFERENCE_BUDGET_BYTES
+        if ref_size > budget:
             print(
-                f"{ref.relative_to(REPO)} is {ref_size} bytes, over its {REFERENCE_BUDGET_BYTES}-byte budget; "
+                f"{ref.relative_to(REPO)} is {ref_size} bytes, over its {budget}-byte budget; "
                 "split or tighten the reference",
                 file=sys.stderr,
             )

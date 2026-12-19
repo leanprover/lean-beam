@@ -138,7 +138,8 @@ It forwards its arguments. `--max-unfinished-requests N` sets the ordinary execu
 from 1 to 1024, and any other value is rejected at startup, before the server reads stdin.
 This is unrelated to Lean's thread count and to the output byte budgets.
 `--toolset <full|core>` selects the exposed MCP tool profile at startup (default `full`). `core`
-exposes the compact authoring set plus server identity (`beam_version`, `lean_update`, `lean_sync`,
+exposes the compact authoring set plus server identity and guidance
+(`beam_version`, `beam_skill`, `lean_update`, `lean_sync`,
 `lean_refresh`, `lean_run_at`, `lean_goals`, `lean_todo`, `lean_save`, `lean_close_save`,
 `lean_close`, `lean_drop_workspace`) to reduce per-turn schema token overhead in clients that load
 all tool schemas eagerly; tools outside the active toolset (such as `lean_code_action_resolve`,
@@ -227,7 +228,7 @@ admission until it settles; cancellation alone never frees capacity. Admission i
   1–1024; see [Runtime Setup](#runtime-setup))
 - `lean_drop_workspace` uses the ordinary pool while it has room, and otherwise a fixed reserve
   of 2
-- `beam_version`, `beam_stats`, and `ping` use the ordinary pool while it has room, and otherwise
+- `beam_version`, `beam_skill`, `beam_stats`, and `ping` use the ordinary pool while it has room, and otherwise
   a separate fixed reserve of 2, so queued drops cannot starve them
 
 At most `N + 4` requests are therefore admitted at once, where `N` is the ordinary limit. A request
@@ -330,7 +331,7 @@ request dispatcher and runtime teardown boundary.
 
 `tools/list` contains:
 
-- process utilities: `beam_version`, `beam_stats`
+- process utilities: `beam_version`, `beam_skill`, `beam_stats`
 - workspace-bound feedback report: `beam_feedback_report`
 - cache eviction: `lean_drop_workspace`
 - curated Lean operations projected from `Beam.Lean.Operation`
@@ -348,9 +349,9 @@ normal termination checks. The skill's
 [local recursion workflow](../skills/lean-beam/references/lean-run-at-semantics.md#5-introducing-local-recursion-in-a-tactic-probe)
 also explains why this boundary exists and how linear handle consumption applies on failure.
 
-Twelve observational tools advertise MCP `annotations.readOnlyHint = true`:
+Thirteen observational tools advertise MCP `annotations.readOnlyHint = true`:
 
-- process inspection: `beam_version`, `beam_stats`
+- process inspection: `beam_version`, `beam_skill`, `beam_stats`
 - stateless speculation: `lean_run_at`
 - document inspection: `lean_hover`, `lean_signature_help`, `lean_definition`, `lean_references`,
   `lean_document_symbols`, `lean_workspace_symbols`, `lean_goals`, and `lean_todo`
@@ -382,6 +383,12 @@ operations. Idempotence describes the resulting environment, not identical repea
 All other non-read-only tools retain the protocol defaults: potentially destructive and not
 idempotent. This includes `beam_feedback_report`, whose optional evidence-bundle mode writes local
 files subject to the concurrent-writer limitation in the [feedback output contract](FEEDBACK.md#output).
+
+`beam_skill` reads the guide embedded in the running server. Call it with `{}` for the guide
+or `{"topic":"profiling"}` for one topic. Both toolsets return `topic`, `topics` (all available
+names), and `markdown` in `structuredContent`. Use the server's `tools/list` to check which of
+the described operations are available. Unknown names, non-string topics, and extra fields
+produce an `invalidInput` tool error. The server opens no workspace and reads no local skill files.
 
 `beam_version` returns the running server identity in `structuredContent`. Its `mcp_protocol` field
 is the server's preferred revision, not mutable negotiated state for the current request. Installed
@@ -590,7 +597,7 @@ stronger acceptance is required.
 
 ## Process-Wide Utilities And Feedback
 
-`beam_version` and `beam_stats` are process-wide and accept no workspace descriptor. `beam_stats`
+`beam_version`, `beam_skill`, and `beam_stats` are process-wide and accept no workspace descriptor. `beam_stats`
 reports all currently cached broker workspaces for debugging; callers must not use it to establish
 context for a later operation.
 
@@ -667,7 +674,7 @@ cleanup and may then recreate the same descriptor. A call the client has cancell
 the drop, even if it has not settled: it keeps its execution admission until it does, and the
 drop's backend shutdown can be what stops it. To evict a workspace whose earlier call is stuck,
 cancel that call; this also releases a drop that is already waiting. A queued drop keeps its
-admission until its fence clears, even if cancelled. `beam_version` and `beam_stats` never wait
+admission until its fence clears, even if cancelled. `beam_version`, `beam_skill`, and `beam_stats` never wait
 for the fence. These fences never wait for stdout. Responses may arrive out
 of execution order, including responses to workspace control operations.
 Registration or a progress notification alone does not grant execution ownership.
@@ -912,6 +919,7 @@ tool argument on the synced-document tools listed below. Log delivery is session
 | `lean_drop_workspace` | Preparation phase, emitted before waiting behind earlier requests. | One pathless `beam.status` after two seconds while the drop waits for earlier uncancelled requests or eviction. | None | Drop and handle-invalidation result. |
 | `beam_feedback_report` | Collection phase only. | One `beam.status` after two seconds while collection remains pending. | None | Rendered report and optional collected evidence. |
 | `beam_stats` | Quiet; a supplied token is not used. | Quiet. | None | Process statistics. |
+| `beam_skill` | Quiet. | Quiet. | None | Embedded workflow guidance. |
 | `beam_version` | Quiet; a supplied token is not used. | Quiet. | None | Server identity. |
 
 The no-token `beam.status` cells assume that the active log policy admits `notice`; otherwise those

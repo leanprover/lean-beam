@@ -118,6 +118,9 @@ From the Lean project, use `lean-beam --version` and `lean-beam doctor` to
 inspect the selected installation and project setup. For bundled commands, use the same
 `elan run SELECTOR` prefix described in [bundled setup](docs/SETUP.md#use-beam-bundled-with-lean).
 
+Read the workflow guide directly with `lean-beam skill` or call `beam_skill` with `{}` on your
+connected MCP server. Neither requires a project session. See [guide and topic selection](docs/SETUP.md#read-the-guide-from-beam).
+
 For MCP, use the client's connected tools to call `beam_version`, then `lean_sync` for an existing
 Lean file with its absolute workspace root. The first identifies the running server; the second
 checks the client-to-Lean request path. See [MCP verification](docs/SETUP.md#verify-the-mcp-server)
@@ -129,7 +132,7 @@ checking a newly launched command does not establish which version an existing c
 Setup and workflows:
 
 - [Setup](docs/SETUP.md): install Beam, connect an agent, and verify the connection.
-- [Agent workflow](skills/lean-beam/SKILL.md): editing, speculative checks, and module checkpoints;
+- [Agent workflow](skills/lean-beam/references/guide.md): editing, speculative checks, and module checkpoints;
   [workflow details](skills/lean-beam/references/workflow-details.md) cover the detailed procedures.
 - [Maintenance and recovery](docs/MAINTENANCE.md): upgrades, toolchain changes,
   sessions, and pruning.

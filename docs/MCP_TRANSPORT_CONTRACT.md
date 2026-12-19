@@ -36,13 +36,13 @@ Workspace eviction uses one global execution fence: a drop waits for execution a
 previously admitted calls across workspaces; later workspace-bound calls wait for that drop's
 execution and cleanup. A client-cancelled call stops fencing the drop before it settles, since a
 producer that ignores cancellation may only stop when the drop shuts its backend down; it retains
-its execution admission until it settles. Process utilities (`beam_version`, `beam_stats`) never
+its execution admission until it settles. Process utilities (`beam_version`, `beam_skill`, `beam_stats`) never
 wait for the fence. Pending responses do not hold either fence. There is no additional response-order guarantee
 for workspace control operations.
 
 Execution admission is charged to one typed pool at registration and released from it exactly
 once, after execution settles; cancellation does not release it. Ordinary requests share a
-configurable pool. Workspace drops and observation (`beam_version`, `beam_stats`, `ping`) fall back
+configurable pool. Workspace drops and observation (`beam_version`, `beam_skill`, `beam_stats`, `ping`) fall back
 to separate fixed reserves, each with its own output budget, when the ordinary pool or its output
 budget is full. At most `N + 4` requests are admitted at once.
 

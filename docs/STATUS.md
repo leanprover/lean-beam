@@ -370,10 +370,10 @@ client protocol.
   cancellation and returns its terminal result because partial eviction cannot be rolled back
   safely. Previously admitted, uncancelled calls drain first; a cancelled call that has not settled
   does not delay the drop, whose backend shutdown can stop it. Later workspace-bound calls wait for
-  eviction to finish and may recreate the same descriptor; `beam_version` and `beam_stats` do not.
+  eviction to finish and may recreate the same descriptor; `beam_version`, `beam_skill`, and `beam_stats` do not.
 - MCP stdio admits at most `--max-unfinished-requests` ordinary requests (default 32), counting
   queued, running, and cancelled-but-unsettled work. `lean_drop_workspace` and process observation
-  (`beam_version`, `beam_stats`, `ping`) keep small fixed reserves, so cancelled work that never
+  (`beam_version`, `beam_skill`, `beam_stats`, `ping`) keep small fixed reserves, so cancelled work that never
   settles cannot block the drop that would stop it; at most `N + 4` requests are admitted at once.
   Requests beyond every applicable pool receive
   `-32024` without executing.
