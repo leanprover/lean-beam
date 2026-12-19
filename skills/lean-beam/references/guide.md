@@ -1,6 +1,5 @@
 # Lean Beam
 
-Speculative Lean probes in the real module environment plus zero-build module checkpoints (Lean-only).
 Use the same CLI invocation or connected MCP server that supplied this guide. For bundled CLI,
 prefix commands with `elan run SELECTOR`. MCP owns its sessions. Never run `serve` for MCP.
 Pass an explicit local workspace descriptor on workspace calls. Use only tools the server lists.
@@ -22,19 +21,17 @@ lean-beam --root ROOT stop       # closes docs and stops owner
 Beam only reads saved `.lean` files and never edits them.
 
 1. Edit and save the `.lean` file with your own tools.
-2. Sync to update the mirror, wait for diagnostics, and get `version`, `readiness.save_ready`,
-   and `diagnostics.items`:
+2. Sync to get a document `version` and wait for diagnostics.
    ```bash
    lean-beam sync Foo.lean                        # add --diagnostics all for warnings/info
    lean-beam run-at Foo.lean VERSION 10 2 "omega" # or --stdin / --text-file / --profile
    lean-beam save MyPkg/Sub/Module.lean           # optional zero-build checkpoint (one module)
    ```
-   (MCP: `lean_sync`/`lean_refresh`/`lean_save`/`lean_close_save` return errors and blockers in
-   `diagnostics.items` by default; pass `diagnostics: "all"` for warnings/info/hints.)
-3. Always pass the `version` returned by the latest `sync`, `update`, or `refresh` — never guess a
-   version. Use `update` only to grab a version without waiting for diagnostics. Across files:
-   `save` the dependency, then `refresh` its importers in dependency order (`save` alone neither
-   reloads nor validates importers).
+   MCP defaults to errors and save blockers. Pass `diagnostics: "all"` for warnings/info/hints.
+3. Pass the latest `version` from `sync`, `update`, or `refresh`. Use `update` only to get a
+   version without waiting for diagnostics. After a refresh, reopen, or restart, locate the
+   goal again even if the version repeats. Across files, `save` the dependency, then `refresh`
+   and `save` intermediate importers in dependency order before refreshing the target.
 4. Other commands when needed: `goals before|after`, `todo` (code actions require an explicit
    range), `close-save`, `hover`, `signature-help`, `definition`, `references`, `document-symbols`,
    `workspace-symbols`, handles (`run-at-handle`, `run-with`, `run-with-linear`, `release`,
@@ -57,9 +54,14 @@ Beam only reads saved `.lean` files and never edits them.
 
 ## Output, Cancellation & Stop Rules
 
-- Check exit status first. CLI document commands print one JSON object on stdout; stderr is human diagnostics (do not
-  parse). Verify `result.success` (MCP: `isError` absent/false, `structuredContent.success` true)
-  and `readiness.save_ready`. Errors live in `error.data` (MCP: `structuredContent.data`).
+- CLI document commands require exit 0 and `ok: true` in stdout JSON. Read `result`. Never parse
+  stderr. For MCP, check for transport errors and require `isError` absent or false, then read
+  `structuredContent`.
+- For `run-at` and continuations, inspect `success`, `messages`, and any remaining `proof_state.goals`.
+- For `sync` or `refresh`, inspect `diagnostics.items` and `readiness.save_ready` directly.
+  For `save`, read both under `sync`. For `close-save`, read both under `saved.sync`.
+- On failure, check CLI `error.data` or MCP `structuredContent.data` for recovery steps and
+  committed receipts before retrying.
 - Cancellation is soft: client exit does not prove backend settlement or undo a committed save.
 - Before `lake build`, stop CLI owners / drop MCP workspaces, confirm cleanup, then recreate
   afterward. Prefer clean CI `lake build` over rebuilding after every checkpoint.
@@ -69,8 +71,8 @@ Beam only reads saved `.lean` files and never edits them.
 ## On demand
 
 Use `lean-beam skill TOPIC` or call `beam_skill` with `{"topic":"TOPIC"}`. For sibling Markdown
-links, use the filename without `.md` as the topic. Read `troubleshooting` before retrying stalls
-or `syncBarrierIncomplete`.
+links, use the filename without `.md` as the topic. Read `troubleshooting` for stalled calls,
+`syncBarrierIncomplete`, or `saveTraceStale` before taking recovery steps.
 
 - `workflow-details`, `lean-run-at-semantics`, `commit-speculative`, `mcts-search`, `profiling`
 - `setup-and-recovery`, `anti-patterns`, `trust-and-validation`, `feedback`

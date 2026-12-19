@@ -712,9 +712,14 @@ nonzero with a diagnostic on stderr. For MCP, call [`beam_skill`](MCP.md#public-
 
 An agent can read the returned text immediately, even without a registered skill. Fetch it
 again after changing executables or reconnecting. To switch an existing MCP server to a new
-installation, restart the server and refresh the client's tool list. If the command or tool
-is missing, check the selected build and use the guide from that revision. A shared version
-number alone cannot establish that two builds support the same operations.
+installation, restart the server and refresh the client's tool list.
+
+If MCP discovery returns `-32024`, the server is busy. Wait for capacity and retry discovery.
+If a successful `tools/list` omits `beam_skill`, call `beam_version` on that connection.
+For a CLI that rejects `skill` as an unknown command, use `lean-beam version` with the same
+selector. Look up `skills/lean-beam/SKILL.md` and its references in a trusted copy of the
+reported source commit. If you cannot verify the revision or find usable guidance there,
+stop and report the mismatch. Different builds can share a version number.
 
 ## Install The Lean Skill Manually
 

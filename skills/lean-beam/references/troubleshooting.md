@@ -115,15 +115,23 @@ describes owning-installation commands and shutdown states.
 Inspect typed failure codes and `error.data`; do not parse rendered exception text to decide recovery.
 If the request remains pending, return to [stalled calls](#client-approval-and-stalled-calls).
 
-- On `contentModified` with `reason = "documentVersionMismatch"`, use
-  `error.data.accepted_version` or run `update` again. Never guess a version.
+- On `contentModified` with `reason = "documentVersionMismatch"`, reread saved source, run
+  `sync` or `update`, and locate the target again. Verify the goal before reusing probe text.
+  Never pair `error.data.accepted_version` with unchecked old coordinates. After a refresh or
+  reopen, even an unchanged file and version can have a different goal if its imports changed.
 - On `contentModified` with `reason = "documentClosing"`, coordinate with the close-save caller;
   do not run an update/sync retry loop. Same-workspace changes wait during claimed publication.
 - On `contentModified` with `reason = "documentAdmissionExpired"`, closure or backend replacement
   invalidated the request. After coordination, issue a new request and reacquire handles if the
   backend was replaced.
 - On `syncBarrierIncomplete`, follow [sync barrier recovery](#sync-barrier-recovery).
-- On `saveImportsChanged`, refresh, then save.
+- On `saveImportsChanged`, refresh, inspect diagnostics and readiness, then save if ready.
+- On `saveTraceStale`, Lake needs a dependency or build input rebuilt. A successful sync can
+  report `save_ready: true` before this separate check refuses the checkpoint. If you know the
+  dependency chain, save the changed dependency, then refresh and save each intermediate
+  importer in order. Refresh the target and inspect diagnostics and readiness before saving.
+  If the chain is unclear or any step fails, stop and inspect the project. Before an external
+  build, confirm [session cleanup](workflow-details.md#before-a-local-batch-build).
 - On `saveUnsupportedSetup` caused by batch-only `moreLeanArgs`, move shared `-D` settings to
   `leanOptions`. When those arguments are intentionally batch-only, confirm
   [cleanup of all affected Beam sessions](workflow-details.md#before-a-local-batch-build),
@@ -156,10 +164,18 @@ building and recreate them afterward.
 
 ## Worker Recovery
 
-On `workerCrashed` or `workerExited`, use `lean-beam sync PATH` (MCP: `lean_sync`) to reopen the
-affected file and wait for readiness before further probes. A fresh `save` or `close-save` also
-recovers during its initial synchronization. Reopening invalidates that worker's old handles and
-elaborates saved source again; source-level effects can run again.
+On `workerCrashed` or `workerExited`, preserve any `saved` or `operation_response` receipt and
+check `error.data.recovery.kind` (MCP `structuredContent.data.recovery.kind`). Never replay
+effects automatically. If the hint is missing, inspect the failure before choosing recovery.
+
+- `sync` — use `lean-beam sync PATH` or `lean_sync` for the file identified by `recovery.uri`.
+  Check readiness and reacquire handles. Reopening can run source-level effects again.
+- `newHelper` — the next request starts a fresh Lake helper. Inspect checkpoint state before
+  deciding whether to repeat a save.
+- `newBackend` — backend exit was confirmed. The next request starts a fresh backend.
+  Check the failed operation's outcome separately.
+- `restartWorkspace` — backend exit is unconfirmed. Coordinate with the owner to drop the MCP
+  workspace or stop the CLI session. Confirm cleanup before recreating it and resuming work.
 
 If a settled request indicates worker trouble without a typed exit, explicit
 `lean-beam refresh PATH` (MCP: `lean_refresh`) resets the tracked document. Check pending-call

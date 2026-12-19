@@ -100,15 +100,15 @@ Not valid: standalone `.lean` files outside the Lake package module graph (valid
 
 ## Diagnostics, Progress, And Request IDs
 
-- `sync`, `refresh`, `save`, and `close-save` return selected diagnostics in `diagnostics.items`
-  (errors and blockers by default; pass `--diagnostics all` for warnings/info/hints) and stream
-  fresh request-scoped diagnostics on CLI stderr. Do not parse stderr. `diagnostics.items` is
+- Read the sync verdict under CLI `result` or MCP `structuredContent`. For `sync` and `refresh`
+  use that object directly. For `save` use its `sync` field and for `close-save` use `saved.sync`.
+  Inspect `readiness.save_ready` and `diagnostics.items` there. Document errors blocking a save
+  return `invalidParams` with CLI `error.data.sync` or MCP `structuredContent.data.sync`.
+- Diagnostics default to errors and blockers. For warnings/info/hints pass `--diagnostics all`
+  or MCP `diagnostics: "all"`. Never parse the CLI stderr stream. `diagnostics.items` is
   bounded to 16 KiB compact JSON (2 KiB per JSON-encoded message, head+tail clipped with
   `truncated: true`), prioritizing blockers > errors > warnings > info/hint while keeping
   `diagnostics.counts` and `readiness` complete; `diagnostics.omitted` appears when items were dropped.
-- Check `result.readiness.save_ready` (`result.sync.readiness.save_ready` for `save`,
-  `result.saved.sync.readiness.save_ready` for `close-save`). Failed `save` / `close-save` due to
-  document errors returns `invalidParams` with `error.data.sync`.
 - Use MCP when structured live diagnostics (`lean.diagnostic`) or progress (`_meta.progressToken`)
   are needed. See the
   [online sync and save contract](https://github.com/leanprover/lean-beam/blob/main/docs/SYNC_AND_DIAGNOSTICS.md).
