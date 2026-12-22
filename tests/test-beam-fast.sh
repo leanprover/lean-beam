@@ -73,6 +73,7 @@ run_quiet_step "build runtime and fixtures" lake build \
   beam-daemon-save-stream-test \
   beam-daemon-stream-contract-test \
   beam-sync-result-test \
+  beam-compact-message-test \
   beam-daemon-backend-startup-test \
   beam-cli-daemon-test \
   beam-feedback-test \
@@ -163,6 +164,7 @@ run_quiet_step sync-concurrency .lake/build/bin/beam-sync-concurrency-test
 run_quiet_step daemon-save-stream .lake/build/bin/beam-daemon-save-stream-test
 run_quiet_step daemon-stream-contract .lake/build/bin/beam-daemon-stream-contract-test
 run_quiet_step sync-result .lake/build/bin/beam-sync-result-test
+run_quiet_step compact-message .lake/build/bin/beam-compact-message-test
 run_quiet_step daemon-backend-startup .lake/build/bin/beam-daemon-backend-startup-test
 
 assert_output_contains() {

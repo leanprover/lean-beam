@@ -528,6 +528,43 @@ private def checkBrokerFallbackDeduplicatesInformationIncompleteBarrier : IO Uni
       result.diagnostics.items[0]?.map (·.severity?) == some (some .error) &&
       result.diagnostics.items[0]?.map (·.saveBlocking) == some true)
 
+private def checkPreTruncatedWorkerBlockerReclipping : IO Unit := do
+  -- Worker Layer-2 may already deliver a structurally compressed ~1.8 KiB blocker with `truncated := true`.
+  -- Under a tighter aggregate cap, Layer-1 must deterministically re-clip it within budget and keep `truncated := true`.
+  let preMsg := "unsolved goals\np0 … [23 more] … p24 : Nat\n" ++ String.ofList (List.replicate 900 'x') ++ "\n⊢ Goal = 42"
+  let preDiag := diagnostic 10 0 10 (some .error) preMsg
+  let entry : SyncReadinessDiagnostic := {
+    diagnostic := {
+      range := preDiag.fullRange
+      severity? := some .error
+      message := preMsg
+      saveBlocking := true
+      completionBlocking := false
+      truncated := true
+    }
+    silent := false
+  }
+  let readiness : SyncSaveReadiness := {
+    currentDiagnostics := #[preDiag]
+    diagnostics := #[entry]
+    saveReady := false
+    saveReadyReason := "documentErrors"
+  }
+  -- 1. Default 16 KiB / 2 KiB caps preserve the pre-truncated worker message and `truncated := true`.
+  let fullRes := mkSyncFileResult "Demo.lean" 20 .errors readiness
+  require "default cap preserves pre-truncated worker message and truncated flag"
+    (fullRes.diagnostics.items.size == 1 &&
+      fullRes.diagnostics.items[0]?.map (·.message) == some preMsg &&
+      fullRes.diagnostics.items[0]?.map (·.truncated) == some true)
+  -- 2. Tighter aggregate cap (400 B) re-clips safely within budget while keeping `truncated := true`.
+  let tightCap := 400
+  let tightRes := mkSyncFileResult "Demo.lean" 21 .errors readiness (maxItemsBytes? := some tightCap)
+  require "tight cap re-clips pre-truncated blocker within budget and preserves truncated flag"
+    (tightRes.diagnostics.items.size == 1 &&
+      tightRes.diagnostics.omitted == 0 &&
+      publicItemsArrayBytes tightRes.diagnostics.items <= tightCap &&
+      tightRes.diagnostics.items[0]?.map (·.truncated) == some true)
+
 def main : IO Unit := do
   checkFirstSyncResult
   checkCurrentCountsAndReadinessEvidence
@@ -542,6 +579,7 @@ def main : IO Unit := do
   checkMultiBlockerPreservationAndTotalBudget
   checkImpossiblePreviewBudgetOmitsSafely
   checkBrokerFallbackDeduplicatesInformationIncompleteBarrier
+  checkPreTruncatedWorkerBlockerReclipping
 
 end BeamTest.Broker.SyncResultTest
 

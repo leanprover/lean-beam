@@ -8,6 +8,7 @@ import Lean.Compiler
 import Lean.Shell
 import Lean.Server.FileWorker.RequestHandling
 import Lean.Server.Requests
+import Beam.LSP.Lib.CompactMessage
 import Beam.LSP.Lib.Diagnostics
 import Beam.LSP.Lib.Request
 import Beam.LSP.Lib.ExternalBuild
@@ -104,6 +105,8 @@ structure SaveDiagnostic where
   completionBlocking : Bool := false
   /-- Silent save-blocking errors remain in blocking evidence while excluded from visible counts. -/
   silent : Bool := false
+  /-- True when the worker structurally compressed `message` under the per-diagnostic wire budget. -/
+  truncated : Bool := false
   deriving Inhabited, FromJson, ToJson
 
 /-- Frontend command-message evidence for an error that participates in save-readiness. -/
@@ -368,21 +371,45 @@ private def commandErrorMessages (messages : Array Lean.Message) : RequestM (Arr
 private def saveDiagnosticOfInteractive
     (diagnostic : Lean.Widget.InteractiveDiagnostic)
     (saveBlocking : Bool := false)
-    (silent : Bool := false) : SaveDiagnostic :=
+    (silent : Bool := false)
+    (messageOverride? : Option String := none)
+    (truncated : Bool := false) : SaveDiagnostic :=
   let plain := Lean.Widget.InteractiveDiagnostic.toDiagnostic diagnostic
   {
     range := diagnostic.fullRange
     severity? := plain.severity?
-    message := plain.message
+    message := messageOverride?.getD plain.message
     saveBlocking
     completionBlocking := false
     silent
+    truncated
   }
 
 private def currentDiagnosticOfInteractive
     (diagnostic : Lean.Widget.InteractiveDiagnostic) : Lean.Lsp.Diagnostic :=
   let plain := Lean.Widget.InteractiveDiagnostic.toDiagnostic diagnostic
   { plain with fullRange? := some diagnostic.fullRange }
+
+private def saveDiagnosticOfMessage
+    (doc : Lean.Server.FileWorker.EditableDocument)
+    (msg : Lean.Message)
+    (saveBlocking : Bool)
+    (silent : Bool) : RequestM SaveDiagnostic := do
+  let diagnostic ← Lean.Widget.msgToInteractiveDiagnostic doc.meta.text msg false
+  let plainDiag := Lean.Widget.InteractiveDiagnostic.toDiagnostic diagnostic
+  let (message, truncated) ←
+    match ← Beam.LSP.Lib.renderCompactMessageData msg.data plainDiag.message with
+    | some result => pure result
+    | none => pure (plainDiag.message, false)
+  pure {
+    range := diagnostic.fullRange
+    severity? := plainDiag.severity?
+    message
+    saveBlocking
+    completionBlocking := false
+    silent
+    truncated
+  }
 
 /-- Collect snapshot `msgLog.unreported` messages (matching `MessageLog.toArray`).
 Unreported errors are always retained with `saveBlocking := true` (even when silent);
@@ -393,11 +420,9 @@ private def saveDiagnosticsOfMessages
   let mut result := #[]
   for msg in messages do
     if msg.severity == MessageSeverity.error then
-      let diagnostic ← Lean.Widget.msgToInteractiveDiagnostic doc.meta.text msg false
-      result := result.push (saveDiagnosticOfInteractive diagnostic (saveBlocking := true) (silent := msg.isSilent))
+      result := result.push (← saveDiagnosticOfMessage doc msg (saveBlocking := true) (silent := msg.isSilent))
     else if !msg.isSilent then
-      let diagnostic ← Lean.Widget.msgToInteractiveDiagnostic doc.meta.text msg false
-      result := result.push (saveDiagnosticOfInteractive diagnostic (saveBlocking := false) (silent := false))
+      result := result.push (← saveDiagnosticOfMessage doc msg (saveBlocking := false) (silent := false))
   pure result
 
 /-- Atomically copy both worker `currentDiagnostics` (`sticky ++ diags`) and `stickyDiags` under

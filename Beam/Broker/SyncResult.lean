@@ -160,9 +160,10 @@ private def capSingleMessage (maxMessageBytes? : Option Nat) (item : SyncDiagnos
           some { item with message, truncated := item.truncated || wasTruncated }
       | none => none
 
-/-- Fit an individually oversized top-priority blocker directly from its original unclipped message
-into `[item]` within `maxItemsBytes`. Returns `none` if even the bracketed skeleton + marker
-cannot fit. -/
+/-- Fit an individually oversized top-priority blocker into `[item]` within `maxItemsBytes`.
+Uses the pre-Layer-1 diagnostic message (which may already have been structurally compressed by the
+worker to `<= 2 KiB`), preserving `truncated := true` if re-clipped under a tighter aggregate cap.
+Returns `none` if even the bracketed skeleton + marker cannot fit. -/
 private def fitOversizedBlocker (maxItemsBytes : Nat) (original : SyncDiagnostic) :
     Option SyncDiagnostic :=
   let skeleton := { original with message := "", truncated := true }
