@@ -262,6 +262,13 @@ lean_exe "beam-sync-result-test" where
   srcDir := "tests/lean"
   root := `BeamTest.Broker.SyncResultTest
 
+lean_exe "beam-compact-message-test" where
+  srcDir := "tests/lean"
+  root := `BeamTest.LSP.CompactMessageTest
+  supportInterpreter := true
+  moreLinkLibs := #[beamSharedRuntime]
+  moreLinkArgs := beamSharedRuntimeLinkArgs
+
 lean_exe "beam-daemon-backend-startup-test" where
   srcDir := "tests/lean"
   root := `BeamTest.Broker.BackendStartupTestMain

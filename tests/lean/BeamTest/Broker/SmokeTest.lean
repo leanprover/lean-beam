@@ -264,7 +264,9 @@ private def runBoundedDiagnosticsSyncSmoke
       (blocker.truncated &&
         (Json.str blocker.message).compress.utf8ByteSize <= Beam.Broker.syncMaxDiagnosticMessageBytes &&
         blocker.message.startsWith "unsolved goals\n" &&
-        blocker.message.contains "\n… [truncated] …\n" &&
+        blocker.message.contains "… [23 more] …" &&
+        blocker.message.contains "p0_" &&
+        blocker.message.contains "p24_" &&
         blocker.message.endsWith "⊢ final_goal_marker = 42")
 
     let refreshResp ← runClient endpoint {

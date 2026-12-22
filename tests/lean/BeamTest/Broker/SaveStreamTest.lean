@@ -382,7 +382,9 @@ def main : IO Unit := do
         !refusedBlocker.truncated ||
         (Json.str refusedBlocker.message).compress.utf8ByteSize > Beam.Broker.syncMaxDiagnosticMessageBytes ||
         !refusedBlocker.message.startsWith "unsolved goals\n" ||
-        !refusedBlocker.message.contains "\n… [truncated] …\n" ||
+        !refusedBlocker.message.contains "… [23 more] …" ||
+        !refusedBlocker.message.contains "p0_" ||
+        !refusedBlocker.message.contains "p24_" ||
         !refusedBlocker.message.endsWith "⊢ final_goal_marker = 42" then
       throw <| IO.userError
         s!"expected bounded refused save_olean error.data.sync <= 16 KiB with truncated head+tail blocker, got {(toJson boundedRefusedSync).compress}"

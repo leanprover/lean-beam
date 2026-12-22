@@ -622,9 +622,11 @@ Each retained located diagnostic appears once in `diagnostics.items` with `range
 `truncated: true` when `message` was clipped (omitting redundant `path`, `uri`, and `version`
 already present on the enclosing result). Across `sync`, `refresh`, `save`, and `close-save`
 (including failed-save `error.data.sync`), each item's JSON-encoded `message` is capped at 2 KiB
-(using a 70/30 head+tail split with `\n… [truncated] …\n` when budget allows so opening error
-headers and closing goal targets survive, falling back to head-only for small previews), and the
-compact public `diagnostics.items` JSON array is capped at 16 KiB. When selected diagnostics exceed
+(for snapshot diagnostics exceeding 2 KiB, the Lean worker first applies structural `MessageData`
+compression—collapsing trace subtrees, keeping goal `case` headers and `⊢` targets while eliding
+middle hypotheses, and windowing sibling oversized expressions around their divergence—while the
+broker enforces a universal 2 KiB per-message 70/30 head+tail cap with `\n… [truncated] …\n` as
+the wire safety net, falling back to head-only for small previews), and the compact public `diagnostics.items` JSON array is capped at 16 KiB. When selected diagnostics exceed
 16 KiB, Beam packs them in four priority tiers—blockers (`save_blocking` or `completion_blocking`),
 non-blocking errors, warnings, then information/hint/unknown—and restores kept items to producer
 order. Blockers are prioritized first rather than guaranteed never omitted if blockers alone exceed

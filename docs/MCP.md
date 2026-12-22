@@ -929,8 +929,11 @@ Silent save-blocking errors appear only in the terminal `diagnostics.items` (not
 `lean.diagnostic` notifications). `diagnostics.counts` and `readiness` always remain complete
 regardless of this selector or payload truncation. Across `lean_sync`, `lean_refresh`, `lean_save`,
 and `lean_close_save` (including failed-save `data.sync`), each `diagnostics.items` entry caps its
-JSON-encoded `message` at 2 KiB (70/30 head+tail truncation when budget allows, setting
-`truncated: true`) and the compact public `diagnostics.items` JSON array is capped at 16 KiB,
+JSON-encoded `message` at 2 KiB (for oversized snapshot diagnostics, the Lean worker first applies
+structural `MessageData` compression—collapsing trace subtrees, keeping goal `case` headers and `⊢`
+targets, and windowing sibling expressions around their divergence—while the broker enforces a 2 KiB
+70/30 head+tail wire safety net, setting `truncated: true`) and the compact public
+`diagnostics.items` JSON array is capped at 16 KiB,
 packing blockers > non-blocking errors > warnings > info/hint and restoring producer order while
 reporting `diagnostics.omitted` when selected items were dropped. Under MCP stdout backpressure,
 `lean_save` and `lean_close_save` additionally pre-reserve a 16 KiB reply slot and first degrade by

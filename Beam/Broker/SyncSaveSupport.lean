@@ -154,6 +154,7 @@ private def syncReadinessDiagnosticOfResult
     message := diagnostic.message
     saveBlocking := diagnostic.saveBlocking
     completionBlocking := diagnostic.completionBlocking
+    truncated := diagnostic.truncated
   }
   silent := diagnostic.silent
 }
