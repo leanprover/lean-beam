@@ -56,8 +56,13 @@ starting the client or use manual MCP registration.
 
 ## Verify the plugin
 
-Open a new session in a Lean project. Ask the client to call `beam_version` and confirm the
-expected Beam installation. In Claude Code, `claude mcp list` skips the connection check for
+Open a new session in a Lean project. Call `beam_version` on the connected server and confirm
+the expected installation. Call `beam_skill` with `{}` to read its guide. If a successful
+tool listing omits `beam_skill`, follow the [older build instructions](https://github.com/leanprover/lean-beam/blob/main/docs/SETUP.md#read-the-guide-from-beam).
+A busy response (`-32024`) leaves tool availability unknown. Finally, call `lean_sync` on a
+project file to check the selected Lean runtime.
+
+In Claude Code, `claude mcp list` skips the connection check for
 untrusted folders. Review the project trust prompt in Claude Code before retrying.
 
 ## Avoiding Duplicate Registrations

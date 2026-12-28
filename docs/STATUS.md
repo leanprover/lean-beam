@@ -370,10 +370,10 @@ client protocol.
   cancellation and returns its terminal result because partial eviction cannot be rolled back
   safely. Previously admitted, uncancelled calls drain first; a cancelled call that has not settled
   does not delay the drop, whose backend shutdown can stop it. Later workspace-bound calls wait for
-  eviction to finish and may recreate the same descriptor; `beam_version` and `beam_stats` do not.
+  eviction to finish and may recreate the same descriptor; `beam_version`, `beam_skill`, and `beam_stats` do not.
 - MCP stdio admits at most `--max-unfinished-requests` ordinary requests (default 32), counting
   queued, running, and cancelled-but-unsettled work. `lean_drop_workspace` and process observation
-  (`beam_version`, `beam_stats`, `ping`) keep small fixed reserves, so cancelled work that never
+  (`beam_version`, `beam_skill`, `beam_stats`, `ping`) keep small fixed reserves, so cancelled work that never
   settles cannot block the drop that would stop it; at most `N + 4` requests are admitted at once.
   Requests beyond every applicable pool receive
   `-32024` without executing.
@@ -450,10 +450,10 @@ Official elan Windows distribution remains deferred until the current containing
 bundled Beam revision are qualified together. Native build or test success alone does not establish
 readiness for that distribution.
 
-- The agent skill ships in the source checkout. Install it with the checkout installer or
-  [copy the complete skill directory manually](SETUP.md#install-the-lean-skill-manually); it is not
-  yet published in any client's default public plugin directory (repository-hosted plugin manifests
-  and marketplaces are available in `plugins/lean-beam/`).
+- [Repository-hosted plugins](SETUP.md#agent-plugins-codex-claude-code-and-antigravity)
+  install the skill and register an existing MCP executable. Public directory listings are
+  pending. The checkout installer and [manual skill setup](SETUP.md#install-the-lean-skill-manually)
+  remain available for other clients and CLI-only workflows.
 - Rocq goal inspection and its agent skill are available in the separate, frozen [rocq-beam](https://github.com/ejgallego/rocq-beam) project.
 
 ## Direction

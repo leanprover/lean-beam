@@ -32,6 +32,44 @@ def run(command, *arguments, env, cwd, ok=True, input=None):
     return result
 
 
+def check_skill(cli, mcp, cwd, env):
+    references = ROOT / "skills/lean-beam/references"
+    pages = {path.stem: path.read_text(encoding="utf-8") for path in references.glob("*.md")}
+
+    def skill(*args, ok=True):
+        return run(cli, "skill", *args, cwd=cwd, env=env, ok=ok).stdout
+
+    assert skill() == pages["guide"]
+    topics = skill("--list").splitlines()
+    assert sorted(topics) == sorted(pages)
+    index = json.loads(skill("--json"))
+    assert index["identity"]["name"] == "lean-beam"
+    assert index["default_topic"] == "guide" and index["topics"] == topics
+    for topic, markdown in pages.items():
+        assert skill(topic) == markdown, topic
+    for args in [("../SKILL.md",), ("unknown",), ("guide", "profiling")]:
+        assert not skill(*args, ok=False), args
+
+    for toolset in ["core", "full"]:
+        client = stdio.McpClient(cwd, cwd, 30, label=f"skill-{toolset}",
+                                 server_command=[mcp, "--toolset", toolset], extra_env=env)
+        try:
+            client.initialize()
+            tools = stdio.expect_result(client.request("tools/list"))["tools"]
+            assert any(tool["name"] == "beam_skill" for tool in tools)
+            assert client.call_tool("beam_skill", {})["markdown"] == pages["guide"]
+            for topic, markdown in pages.items():
+                result = client.call_tool("beam_skill", {"topic": topic})
+                assert result == {"topic": topic, "topics": topics, "markdown": markdown}, topic
+            for arguments in [{"topic": "../SKILL.md"}, {"topic": None}, {"workspace": {}}]:
+                result = stdio.expect_result(client.request("tools/call", {
+                    "name": "beam_skill", "arguments": arguments}))
+                assert result["isError"] and result["structuredContent"]["code"] == "invalidInput", result
+            assert client.call_tool("beam_version")["runtime_active"] is False
+        finally:
+            client.close()
+
+
 with tempfile.TemporaryDirectory(prefix="beam-entrypoints-") as temporary:
     directory = Path(temporary).resolve()
     g = directory / "G with spaces"
@@ -92,6 +130,8 @@ with tempfile.TemporaryDirectory(prefix="beam-entrypoints-") as temporary:
             else:
                 unrelated_sdk.symlink_to(directory / "absent-sdk", target_is_directory=True)
         try:
+            if phase == "missing":
+                check_skill(g / "bin/lean-beam", g / "bin/lean-beam-mcp", unavailable_project, env)
             for executable in [cli_g, mcp, g / "bin/lean-beam", g / "bin/lean-beam-mcp"]:
                 for cwd in [project, unavailable_project]:
                     version = run(executable, "--version", env=env, cwd=cwd)

@@ -767,8 +767,10 @@ selection, failure for an unusable compiler on `PATH`, explicit selection despit
 compiler, and failure without fallback when the explicit compiler is missing.
 For a focused run, use `lake build beam-installation-construction-test`, then
 `python3 tests/test-installation-construction.py`.
-`python3 tests/test-skill-budget.py` keeps `skills/lean-beam/SKILL.md` under 5,000 bytes and each
-reference under `skills/lean-beam/references/` under 16,000 bytes, and `McpProjectionTest`
+`python3 tests/test-installation-entrypoints.py` checks every embedded topic against its Markdown
+source through the installed CLI and both MCP toolsets with an unavailable project SDK.
+`python3 tests/test-skill-budget.py` limits both `skills/lean-beam/SKILL.md` and the embedded
+`guide.md` to 5,000 bytes each and other references to 16,000 bytes each. `McpProjectionTest`
 enforces character and serialized `tools/list` JSON byte budgets for both the `full` and `core`
 MCP toolsets; both run in the fast suite.
 `python3 tests/test-mcp-application.py` runs discovery from independent frontend payloads copied
@@ -828,8 +830,10 @@ macOS matrix is desired. Repository names and actors do not select the policy.
 In combined mode, macOS is skipped only when a pull request's checked-out merge has the exact
 base and head parents from its event, and every changed path is a regular, non-executable Markdown
 file in `docs/`, `skills/lean-beam/`, or the root `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`,
-and `AGENTS.md`. Additions and deletions are checked too; renaming source to Markdown still runs
-macOS. Unknown paths, symlinks, mode changes, an empty change list, unavailable Git history, and
+and `AGENTS.md`. One exception is `skills/lean-beam/references/`. Its pages are embedded build
+inputs, so changes there run macOS and trigger Lean Nightly on pull requests.
+Additions and deletions are checked too. Renaming source to Markdown still runs macOS.
+Unknown paths, symlinks, mode changes, an empty change list, unavailable Git history, and
 invalid event metadata retain exhaustive macOS coverage. Main pushes, manual runs, and full matrix mode
 always retain their existing macOS coverage. All Linux checks, including fast-suite Markdown link
 and skill-budget checks, still run for documentation changes.

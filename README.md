@@ -86,16 +86,18 @@ Before updating an existing installation, follow [the upgrade guide](docs/MAINTE
 
 For Codex, Claude Code, and Antigravity (`agy`), the
 [agent plugin](docs/SETUP.md#agent-plugins-codex-claude-code-and-antigravity) packages the Lean
-skill and MCP registration together. Beam must already be installed and available on the client's
-`PATH`.
+skill and MCP registration together. Install Beam first and put `lean-beam-mcp` on the client's
+`PATH`. If you plan to use the plugin with a standalone install, run `./scripts/install-beam.sh`
+and skip agent setup at the prompt. Register each client only once.
 
 Bundled binaries do not install an agent skill. For bundled Beam without a plugin, install the
 [Lean agent skill](docs/SETUP.md#install-the-lean-skill-manually) from the matching Beam release,
 including its `references` directory, in your client's skill directory. To use MCP, register that
 toolchain's `bin/lean-beam-mcp` with your client; see [MCP setup](docs/SETUP.md#mcp-setup).
 
-For a standalone installation, run one of these commands from the root of a Beam checkout. The
-Codex and Claude commands install the skill and register MCP together; Pi uses the CLI skill:
+For a standalone installation without the plugin, run one of these commands from the root of
+a Beam checkout. The Codex and Claude commands install the skill and register MCP together.
+Pi uses the CLI skill.
 
 ```bash
 ./scripts/install-beam.sh --codex --codex-mcp
@@ -120,8 +122,11 @@ configuration. In a new agent session, confirm that the Lean skill is available.
 [Client configuration checks](docs/SETUP.md#inspect-client-configuration) can
 diagnose missing files but cannot prove that a running client loaded the skill.
 From the Lean project, use `lean-beam --version` and `lean-beam doctor` to
-inspect the selected installation and project setup. For bundled commands, use the same
-`elan run SELECTOR` prefix described in [bundled setup](docs/SETUP.md#use-beam-bundled-with-lean).
+inspect the selected installation and project setup. For bundled Beam, use the SDK's
+[absolute executable path](docs/SETUP.md#use-beam-bundled-with-lean) throughout.
+
+Read the workflow guide directly with `lean-beam skill` or call `beam_skill` with `{}` on your
+connected MCP server. Neither requires a project session. See [guide and topic selection](docs/SETUP.md#read-the-guide-from-beam).
 
 For MCP, use the client's connected tools to call `beam_version`, then `lean_sync` for an existing
 Lean file with its absolute workspace root. The first identifies the running server; the second
@@ -134,7 +139,7 @@ checking a newly launched command does not establish which version an existing c
 Setup and workflows:
 
 - [Setup](docs/SETUP.md): install Beam, connect an agent, and verify the connection.
-- [Agent workflow](skills/lean-beam/SKILL.md): editing, speculative checks, and module checkpoints;
+- [Agent workflow](skills/lean-beam/references/guide.md): editing, speculative checks, and module checkpoints;
   [workflow details](skills/lean-beam/references/workflow-details.md) cover the detailed procedures.
 - [Maintenance and recovery](docs/MAINTENANCE.md): upgrades, toolchain changes,
   sessions, and pruning.

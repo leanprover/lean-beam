@@ -6,8 +6,8 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Changed
 
-- Expand the supported Lean release window to 4.34–4.37: promote stable `v4.36.0` and pin
-  `v4.37.0-rc1` as the repository default toolchain.
+- Expand the supported Lean release window to 4.34–4.38. Validate stable `v4.36.0` and
+  `v4.37.0` in CI and pin `v4.38.0-rc1` as the repository default toolchain.
 - Compact CLI/MCP profile spans with per-response thread numbers, optional nonempty tags,
   and timings rounded at both endpoints to tenths of a millisecond
   ([#432](https://github.com/leanprover/lean-beam/pull/432), @ejgallego).
@@ -21,10 +21,10 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Added
 
-- Repository-hosted agent plugin packaging under `plugins/lean-beam/` (with Codex and Claude Code
-  marketplaces and an Antigravity plugin manifest) shipping the canonical `lean-beam` skill and
-  `lean-beam-mcp` stdio server, backed by `tests/test-plugin-package.py` in CI and the opt-in
-  multi-client launch test `tests/test-agent-plugins.py`
+- Read workflow guidance from the selected CLI with `lean-beam skill` or from the connected
+  MCP server with `beam_skill`. The installed agent skill now directs agents to that guide.
+- Install the Lean Beam skill and register an existing MCP server through the Codex or
+  Claude Code repository marketplace or the Antigravity plugin
   ([#408](https://github.com/leanprover/lean-beam/pull/408), @ejgallego).
 - Antigravity (`agy`) skill installation, MCP registration (`--agy`, `--agy-mcp`,
   `--agy-home`, `BEAM_AGY_HOME`), and `lean-beam doctor clients agy` inspection.

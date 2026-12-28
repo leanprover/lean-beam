@@ -28,6 +28,7 @@ such as `$/lean/runAt` are not accepted here.
 -/
 inductive ToolName where
   | beamVersion
+  | beamSkill
   | beamStats
   | beamFeedbackReport
   | leanDropWorkspace
@@ -43,6 +44,7 @@ def ToolName.leanOperationTools : Array ToolName :=
 def ToolName.all : Array ToolName :=
   #[
     .beamVersion,
+    .beamSkill,
     .beamStats,
     .beamFeedbackReport,
     .leanDropWorkspace
@@ -51,6 +53,7 @@ def ToolName.all : Array ToolName :=
 def ToolName.key (tool : ToolName) : String :=
   match tool with
   | .beamVersion => "beam_version"
+  | .beamSkill => "beam_skill"
   | .beamStats => "beam_stats"
   | .beamFeedbackReport => "beam_feedback_report"
   | .leanDropWorkspace => "lean_drop_workspace"
@@ -102,6 +105,7 @@ sandbox for user-supplied Lean code.
 -/
 def ToolName.annotations : ToolName → ToolEffectAnnotations
   | .beamVersion
+  | .beamSkill
   | .beamStats
   | .leanOperation .runAt
   | .leanOperation .hover
@@ -146,6 +150,7 @@ def beamStatsDescription : String :=
 /-- Rules shared by every tool, stated once instead of in each tool description. -/
 def serverInstructions : String :=
   String.intercalate " " [
+    "Call beam_skill with {} for this server's Lean workflow and topic list.",
     "Use an explicit local workspace descriptor on every workspace-bound Beam tool call.",
     Beam.Lean.sourceFileInvariant,
     "Edit and save files with your own tools, then call lean_sync (or lean_update only to grab a version without waiting for diagnostics). lean_sync returns error diagnostics in diagnostics.items by default; pass diagnostics \"all\" to also include warnings/info.",
@@ -258,6 +263,7 @@ def parse? : String → Option Toolset
 
 def coreTools : Array ToolName := #[
   .beamVersion,
+  .beamSkill,
   .leanDropWorkspace,
   .leanOperation .runAt,
   .leanOperation .goals,
@@ -298,6 +304,9 @@ def ToolName.descriptor (tool : ToolName) : ToolDescriptor :=
   let (description, inputSchema) :=
     match tool with
     | .beamVersion => (beamVersionDescription, emptyInputSchema)
+    | .beamSkill =>
+        ("Read this server's Beam guide or a named topic without opening a workspace.",
+          Beam.JsonSchema.inputObject [("topic", Beam.JsonSchema.string "Defaults to guide.")] #[])
     | .beamStats => (beamStatsDescription, emptyInputSchema)
     | .beamFeedbackReport => (beamFeedbackReportDescription, feedbackReportInputSchema)
     | .leanOperation op =>
@@ -355,6 +364,7 @@ def ToolName.outputOperation : ToolName → Beam.Output.Operation
   | .leanOperation .goals => .broker .goals
   | .leanOperation .release => .broker .release
   | .beamVersion
+  | .beamSkill
   | .beamFeedbackReport
   | .leanDropWorkspace => .opaque
 
