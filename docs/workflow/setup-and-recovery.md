@@ -6,9 +6,10 @@ read [troubleshooting](troubleshooting.md) instead. The `guide` topic covers eve
 
 ## Installation
 
-For bundled Beam, run `elan run SELECTOR lean --print-prefix` for the project's installed SDK.
-Use its absolute `bin/lean-beam` path for `serve`, requests, and `stop`. If absent, report the
-missing executable. A bare command can select another installation on PATH. The SDK omits
+For bundled Beam managed by Elan, run `elan which lean-beam` from the project root.
+Stop and report a failed lookup. Check for an unintended `ELAN_TOOLCHAIN` or directory
+override if the path differs from the project pin. For a directly selected SDK, use its
+`bin/lean-beam`. Keep that absolute path for `serve`, requests, and `stop`. The SDK omits
 the standalone `lean-beam-search` helper.
 
 For a standalone installation, run from a matching Beam source checkout:
@@ -41,7 +42,8 @@ Optional online references: the
   component set recorded by the running installation. Local aliases of the same installation work.
 - It uses only that entry's recorded compiler, daemon, and plugin. It never runs a foreign
   candidate, downloads or builds a runtime, or borrows components from another installation.
-- A missing target requires rerunning the installer with that target selected explicitly.
+- For a bundled server on the wrong SDK, reconnect using the project's SDK. For a missing
+  standalone target, use the additive installer options above.
 - Floating selectors need an exact local target or an explicit local link.
 
 ## Sandbox permissions

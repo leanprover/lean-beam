@@ -6,6 +6,8 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Changed
 
+- Plugin `0.2.3` guides agents to the project's bundled CLI with `elan which lean-beam`
+  and explains how to recover when the selected installation lacks workflow guidance.
 - Plugin `0.2.2` and the standalone installer ship the same small agent skill. Read the
   [workflow guide](docs/workflow/guide.md) and topics from the selected Beam installation
   with `lean-beam skill` or `beam_skill`. The skill no longer bundles a copy of the guide

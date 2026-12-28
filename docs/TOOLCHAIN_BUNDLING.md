@@ -216,10 +216,10 @@ installation is rejected even if its version label is the same; use that install
 without elan. Project configuration and structured Lake `leanOptions` still load through Lake,
 with compiler-revision agreement checked before loading a workspace in-process.
 
-Use the [selected SDK's absolute server path](SETUP.md#use-beam-bundled-with-lean) to launch
-the bundled MCP server.
-If launched through an elan proxy, the launch directory and elan overrides select the executable
-when the server starts.
+[Launch the bundled server](SETUP.md#use-beam-bundled-with-lean) through the Elan proxy
+to select the SDK from the launch directory and Elan overrides at startup. Use the SDK's
+absolute server path to pin a specific installation.
+
 The running server remains bound to its containing Lean installation. Every Lean operation, including
 reuse of an initialized workspace, checks the current project selector and published generation
 without building or selecting a fallback runtime. A selector naming an unavailable or foreign

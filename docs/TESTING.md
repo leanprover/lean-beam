@@ -37,7 +37,7 @@ scripts.
 
 ### Agent plugin packaging
 
-With Codex CLI `0.177.4`, Claude Code `2.1.349`, and Antigravity CLI `1.5.32` installed, run
+With Codex CLI `0.180.0`, Claude Code `2.1.358`, and Antigravity CLI `1.5.32` installed, run
 `python3 tests/test-agent-plugins.py` on Linux or macOS. Use `--clients codex`, `--clients claude`,
 or `--clients agy` to test a subset. This opt-in check is separate from CI because it requires
 those third-party client executables (and Antigravity's `session/new` check requires network/auth
@@ -54,7 +54,7 @@ has its own version. Runtime-only changes, including edits to `docs/workflow/`, 
 a plugin version bump.
 
 The opt-in test copies the files listed by `git ls-files` into a temporary package. It installs
-that package in private client homes and marks only its two empty test projects as trusted in
+that package in private client homes and marks only its two test projects as trusted in
 the temporary Claude Code home so `claude mcp list` can start the plugin server.
 For Claude Code it first installs a simulated `0.2.1` package with an old skill and a reference
 page, then updates the marketplace and plugin. It checks the active installation's version and
@@ -67,6 +67,12 @@ directory and forwarded `ELAN_TOOLCHAIN`/`ELAN_HOME` variables from both project
 `codex app-server --stdio`, `claude mcp list`, and `agy acp --stdio`. A mock `lean-beam-mcp` comes
 first on a private `PATH`. The test makes no model requests and leaves interactive Claude sessions,
 proof execution, and native Windows clients outside its scope.
+
+Run `python3 tests/test-agent-plugins.py --elan` with Elan 4.3.0 or newer to check Codex and
+Claude Code with real Elan proxies. The fixture links two mock SDKs in a disposable `ELAN_HOME`,
+clears `ELAN_TOOLCHAIN` and verifies that `elan which lean-beam` and the plugin's actual server
+launch follow each project's `lean-toolchain`. Antigravity launches from the plugin directory
+and is covered by the environment forwarding check above.
 
 Before submitting to Claude’s public directory, run
 `claude plugin validate --strict --profile directory plugins/lean-beam`. Directory validation

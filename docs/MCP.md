@@ -345,7 +345,7 @@ The [proof-probe limitations](STATUS.md#operational-notes) also apply to `lean_r
 tactic returns `success=false`, the original proof state, and no successor handle, even when the
 recursion is valid. Save the complete enclosing declaration and call `lean_sync` to validate it;
 use the returned version and fresh handles after the edit. Complete command probes use Lean's
-normal termination checks. The skill's
+normal termination checks. The
 [local recursion workflow](workflow/lean-run-at-semantics.md#5-introducing-local-recursion-in-a-tactic-probe)
 also explains why this boundary exists and how linear handle consumption applies on failure.
 

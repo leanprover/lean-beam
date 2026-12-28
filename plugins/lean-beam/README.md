@@ -9,15 +9,20 @@ guide from the connected server or selected CLI.
 
 ## Prerequisites
 
-Install Beam first so `lean-beam-mcp` is available on the `PATH` seen by your client:
+If your project's Lean SDK includes Beam, skip the standalone installer. With Elan 4.3.0 or newer,
+put its proxies (normally `~/.elan/bin`) first on your client's `PATH`. Start Codex or Claude Code
+from the project. For [Antigravity](#antigravity-agy), select the SDK explicitly.
 
-- **Bundled with Lean (Elan):** select a Lean toolchain that includes Beam.
-- **Standalone checkout installer (Linux / macOS):** clone
-  [leanprover/lean-beam](https://github.com/leanprover/lean-beam) and run `./scripts/install-beam.sh`
-  (choose `none` at the agent prompt if you want binaries only without duplicate manual client
-  registration), then ensure `~/.local/bin` is on `PATH`.
+```bash
+elan which lean-beam-mcp  # check the project's SDK
+command -v lean-beam-mcp  # check the command on PATH
+```
 
-Verify in the environment used to start your client:
+For a standalone installation on Linux or macOS, clone
+[leanprover/lean-beam](https://github.com/leanprover/lean-beam), run `./scripts/install-beam.sh`,
+skip agent registration and put the wrapper directory (normally `~/.local/bin`) first on `PATH`.
+
+In either case, check the server from the project in the client's launch environment.
 
 ```bash
 lean-beam-mcp --version
@@ -65,7 +70,7 @@ agy plugin install https://github.com/leanprover/lean-beam/tree/main/plugins/lea
 
 Inspect installed plugins with `agy plugin list`. Antigravity launches the MCP server from the
 plugin directory. If you rely on Elan to select a bundled SDK, set `ELAN_TOOLCHAIN` before
-starting the client or use manual MCP registration.
+starting the client or register the absolute path to the SDK's server manually.
 
 ## Verify the plugin
 

@@ -10,9 +10,11 @@ Fetch it again after changing servers, toolchains, or executables. Reading it ne
 
 - Connected MCP — call `beam_skill` with `{}` and read `markdown`. Read the profiling topic with
   `{"topic":"profiling"}`. Use only listed tools. MCP owns its sessions. Never start `serve`.
-- CLI — run `lean-beam skill` and read stdout on success. For bundled Beam, get the SDK path
-  with `elan run SELECTOR lean --print-prefix` and use its `bin/lean-beam` for every command.
-  If that executable is missing, report it. Use `skill --list` or `skill profiling` without a session.
+- Bundled CLI — from the project root, run `elan which lean-beam`. If it fails, stop and
+  report the error. Use the returned absolute path for `skill` and every session command.
+  For an explicitly pinned SDK, use its `bin/lean-beam` directly.
+- Standalone CLI — use the selected installation's `lean-beam skill`. For either CLI, read
+  stdout only on success. Use `skill --list` or `skill profiling` without a session.
 
 ## If the guide is unavailable
 
@@ -20,5 +22,6 @@ Fetch it again after changing servers, toolchains, or executables. Reading it ne
   Failed discovery leaves tool availability unknown. Never duplicate pending work.
 - If a successful `tools/list` omits `beam_skill`, check `beam_version` on that server. If the CLI
   rejects `skill` as unknown, check `lean-beam version` on the same executable.
-  Report the missing guide. Ask the operator to check for stale installs and upgrade Beam.
-  Reconnect after replacing the server. Never switch installations or guess from a version number.
+  Stop Beam work and report the missing guide. Ask the operator to check the selected SDK
+  or standalone install and follow [setup and recovery](https://github.com/leanprover/lean-beam/blob/main/docs/SETUP.md#read-the-guide-from-beam).
+  Never switch installations or guess from a version number.
