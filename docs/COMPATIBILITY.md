@@ -52,8 +52,9 @@ A Lean release line is the canonical `major.minor` family recorded in
 - Module saves publish the `.ir.sig` companion and its Lake output descriptor on every supported
   toolchain. The internal module-save request requires an IR signature output path. Save traces
   use Lake's full `ModulePreSetup.trace` and supply `some c` for `ModuleOutputDescrs.c?`.
-  `Beam/LSP/SaveFrontend.lean` uses Lean's internal lint collector and environment update
-  helper. Replace these imports when supported SDKs expose snapshot finalization and
+  [SaveFrontend](../Beam/LSP/SaveFrontend.lean) uses Lean's internal lint collector.
+  [SaveCodegen](../Beam/LSP/SaveCodegen.lean) uses the internal environment updater only
+  for native emission. Remove these adapters when supported SDKs expose snapshot finalization and
   batch-equivalent initializer selection for file workers.
 - `Lean.Lsp.VersionedTextDocumentIdentifier` uses positional construction and matching across
   the `version?` → `version` field rename in

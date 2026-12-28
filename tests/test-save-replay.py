@@ -4,6 +4,7 @@
 """Compare Lake replay with batch builds after unchanged and edited checkpoints (#466)."""
 
 import argparse
+import json
 import os
 from pathlib import Path
 import runpy
@@ -12,7 +13,9 @@ import tempfile
 
 Case = runpy.run_path(str(Path(__file__).with_name("test-save-import-basis.py")))["Case"]
 REPO = Path(__file__).resolve().parents[1]
-NATIVE = ("B", "Mixed", "Runtime")
+RUNTIME_ONLY = ("B", "Mixed", "MetaAllHidden", "HiddenMetaAll", "PrivateMetaAll")
+FULL_LEAN = ("Runtime", "AllPrivate", "DirectAll")
+NATIVE = RUNTIME_ONLY + FULL_LEAN
 MODULES = [f"Repro.{name}" for name in (*NATIVE, "W", "Q")]
 LAKEFILE = """name = "repro"
 defaultTargets = ["Repro"]
@@ -30,10 +33,18 @@ FILES = {
     "Repro.lean": "module\npublic import Repro.B\npublic import Repro.W\n",
     "Repro/A.lean": "module\nmeta import Lean\npublic def a : Nat := 1\n",
     "Repro/B.lean": "module\npublic import Repro.A\npublic def b : Nat := a + 1\n",
-    # The hidden path through A and the visible meta path meet at Lean. A real runtime
-    # dependency in the third case must still initialize Lean even alongside a meta import.
+    # The hidden path through A and the visible meta path meet at Lean.
     "Repro/Mixed.lean": "module\nmeta import Lean\nimport Repro.A\npublic def mixed := a\n",
     "Repro/UsesLean.lean": "module\npublic import Lean\n",
+    # Following a meta import through an import-all edge still makes ordinary descendants
+    # compile-time only. The other path loads Lean's IR solely in the server.
+    "Repro/MetaAllHidden.lean": "module\nmeta import all Repro.UsesLean\nimport Repro.A\npublic def m := 1\n",
+    "Repro/HiddenMetaAll.lean": "module\nimport Repro.A\nmeta import all Repro.UsesLean\npublic def n := 1\n",
+    "Repro/Private.lean": "module\nimport Lean\n",
+    "Repro/PrivateMetaAll.lean": "module\nmeta import all Repro.Private\nimport Repro.A\npublic def p := 1\n",
+    # Positive controls. Direct meta import all loads Lean itself in both phases.
+    "Repro/DirectAll.lean": "module\nmeta import all Lean\npublic def d := 1\n",
+    "Repro/AllPrivate.lean": "module\nimport all Repro.Private\nimport Repro.A\npublic def t := 1\n",
     "Repro/Runtime.lean": "module\nmeta import Lean\nimport Repro.UsesLean\npublic def r := 1\n",
     "Repro/W.lean": """module
 public theorem w (n : Nat) : n = n := sorry
@@ -54,7 +65,7 @@ elab "#checkpoint_messages" : command => do
   }
   let log := (MessageLog.empty.add msg).markAllReported
   let log := log.add {msg with isSilent := true, data := "silent"}
-  let log := log.add {msg with severity := .information, data := "visible child"}
+  let log := log.add {msg with severity := .information, data := "visible child\\ncontinued"}
   let diagnostics ← Language.Snapshot.Diagnostics.ofMessageLog log
   logSnapshotTask <| Language.SnapshotTask.finished none (.mk { diagnostics } #[])
 """,
@@ -67,10 +78,33 @@ theorem succ_nonzero (n : Nat) : Nat.succ n ≠ 0 := by
 }
 
 
+def metric_entries(output):
+    # Lake prints a stream of pretty-printed JSON values, one per entry.
+    decoder = json.JSONDecoder()
+    entries = []
+    remaining = output.strip()
+    while remaining:
+        entry, end = decoder.raw_decode(remaining)
+        entries.append(entry)
+        remaining = remaining[end:].lstrip()
+    return entries
+
+
+COUNT_DECL = {"name": "countDecl", "source": {"module": {"name": "Repro.Q"}},
+              "value": {"scalar": {"value": 1}}}
+
+
+def replay_log(case, module):
+    path = case.root / ".lake/build/lib/lean" / (module.replace(".", "/") + ".trace")
+    # Batch traces also include a trace-level compiler invocation. Beam never ran it.
+    return [entry for entry in json.loads(path.read_text())["log"] if entry["level"] != "trace"]
+
+
 def observe(case):
     # A silent rebuild would hide the bug. Check the actual replay before running lint.
     replay = case.lake_run("build", "--no-build", *MODULES)
     messages = (replay.stdout + replay.stderr).splitlines()
+    logs = {module: replay_log(case, module) for module in MODULES}
     wfail = case.lake_run("build", "--no-build", "--wfail", "Repro.W", check=False)
     lint = case.lake_run("lint", "--builtin-only", "Repro.W", check=False)
     quality = case.lake_run("lint", "--code-quality", "Repro.Q")
@@ -80,11 +114,12 @@ def observe(case):
         initializers[name] = [line.strip() for line in source.splitlines()
                               if line.strip().startswith(("lean_initialize(", "lean_initialize_runtime_module("))]
     return {
+        "logs": logs,
         "warnings": sorted(line for line in messages if line.startswith("warning:")),
         "info": [line for line in messages if line.startswith("info:")],
         "wfail": wfail.returncode,
         "lint": (lint.returncode, "unusedVariables" in lint.stdout + lint.stderr),
-        "metric": quality.stdout.count('"countDecl"'),
+        "metrics": metric_entries(quality.stdout),
         "initializers": initializers,
     }
 
@@ -119,12 +154,14 @@ def check(case):
     assert len(batch["info"]) == 2 and "succ_nonzero" in batch["info"][0], batch
     assert "visible child" in batch["info"][1], batch
     assert batch["wfail"] == 1 and batch["lint"] == (1, True), batch
-    assert batch["metric"] == 1, batch
-    assert batch["initializers"] == {
-        "B": ["lean_initialize_runtime_module();"],
-        "Mixed": ["lean_initialize_runtime_module();"],
-        "Runtime": ["lean_initialize();"],
+    assert batch["metrics"] == [COUNT_DECL], batch
+    assert batch["logs"]["Repro.Q"][-1] == {
+        "level": "info", "message": "Repro/Q.lean:1:0: visible child\ncontinued",
     }, batch
+    for name in RUNTIME_ONLY:
+        assert batch["initializers"][name] == ["lean_initialize_runtime_module();"], batch
+    for name in FULL_LEAN:
+        assert batch["initializers"][name] == ["lean_initialize();"], batch
 
     with case.owner():
         for module in MODULES:
@@ -145,7 +182,7 @@ def check(case):
     edited = compare(case, observe(case))
     assert not edited["warnings"] and edited["wfail"] == 0 and edited["lint"] == (0, False), edited
     assert len(edited["info"]) == 1 and "second" in edited["info"][0], edited
-    assert edited["metric"] == 2, edited
+    assert edited["metrics"] == [COUNT_DECL, COUNT_DECL], edited
 
 
 def main():

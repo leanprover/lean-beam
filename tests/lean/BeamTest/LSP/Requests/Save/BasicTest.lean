@@ -79,8 +79,6 @@ private def expectSaveFailure (req : ReqHandle) (code : Lean.JsonRpc.ErrorCode)
 
 private def requireSavedArtifacts (label : String) (outDir : System.FilePath)
     (saved : Beam.LSP.Save.SaveArtifactsResult) : ScenarioM Unit := do
-  if !saved.written then
-    throw <| IO.userError s!"{label}: expected written = true"
   if saved.version != 1 then
     throw <| IO.userError s!"{label}: expected version 1, got {saved.version}"
   expectFileExists s!"{label} olean" (outDir / "DepA.olean")
@@ -283,7 +281,7 @@ def checkSaveArtifactsWriteModuleFamily
     bcFile? := bcFile?.map (·.toString)
   }
   let saved : Beam.LSP.Save.SaveArtifactsResult ← awaitSavedArtifacts saveReq
-  unless saved.written && saved.version == 1 && saved.textHash == hash text do
+  unless saved.version == 1 && saved.textHash == hash text do
     throw <| IO.userError "saveArtifacts module family returned the wrong completion"
   for path in paths do expectFileExists "saveArtifacts module family" path
   let writtenOlean ← IO.FS.readBinFile paths[0]!

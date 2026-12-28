@@ -220,8 +220,10 @@ Additional Beam lanes:
   (including the required `.ir.sig` companion), and stale-import diagnostic wording compatibility
 - [tests/test-save-replay.py](../tests/test-save-replay.py) compares a batch build with
   `save` and `close-save` on the selected SDK. It requires replay without rebuilding, checks
-  warnings and information, `--wfail`, text lints, code-quality metrics and C initialization,
-  then rebuilds the same sources as a control. The toolchain compatibility suite supplies
+  complete message log entries, `--wfail`, text lints, decoded code-quality metrics and C
+  initialization, then rebuilds the same sources as a control. Import cases include
+  `meta import all` with a hidden second path in both orders and genuine runtime imports.
+  The toolchain compatibility suite supplies
   the test installation. For a standalone comparison, pass `--toolchain TOOLCHAIN` and
   `--installation PATH`. Omitting the installation uses the SDK's bundled Beam.
 - [tests/test-save-trace-format.py](../tests/test-save-trace-format.py): independent target-Lake
@@ -433,8 +435,8 @@ BEAM_INSTALL_TEST_PRESEED_ELAN=require bash tests/test-beam-install.sh
 
 The save suite also runs [tests/test-beam-deferred-save.py](../tests/test-beam-deferred-save.py).
 It uses the oldest supported Lean release pinned by `tests/save_olean_project/lean-toolchain`.
-Deferred compilation is required on all supported releases; both the wrapper and LSP tests run
-without a feature-availability skip. The wrapper test checks both Lake options and declaration-scoped
+All supported releases provide deferred compilation. The wrapper, LSP and native distribution
+tests exercise its rejection unconditionally. The wrapper test checks both Lake options and declaration-scoped
 `compiler.postponeCompile`: sync must report the unsupported readiness reason, both save commands
 must reject the checkpoint, and every prior artifact and the Lake trace must remain unchanged.
 

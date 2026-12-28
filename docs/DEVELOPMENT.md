@@ -1106,8 +1106,16 @@ inclusion of the pinned default, and rejection of every unpinned RC. It emits th
 as a JSON array for the compatibility matrix; the workflow does not maintain another version list.
 
 Lean 4.36 is the minimum supported release. The worker follows `Lean.Elab.runFrontend`
-when merging code-quality entries and recording text lints. Keep the two internal Lean imports
-in `Beam/LSP/SaveFrontend.lean` isolated until all supported SDKs provide a public replacement.
+when merging code-quality entries and recording text lints. [SaveFrontend](../Beam/LSP/SaveFrontend.lean)
+collects one snapshot tree per request. The readiness check includes silent errors, Lake replay
+uses visible unreported messages, and Lean's lint collector retains command syntax and reported
+lints. These consumers share the tree but need different views of its diagnostics.
+
+[SaveCodegen](../Beam/LSP/SaveCodegen.lean) follows the batch import rules in Lean's
+`importModulesCore`. Keep transitive compile-time requirements separate from `import all`
+visibility. Loading extra IR in the server can otherwise select full Lean initialization
+for a module that only needs the runtime. Only the emitters see the derived environment.
+Keep both adapters isolated until all supported SDKs supply public replacements.
 The broker uses `Lake.LogEntry.ofSerialMessage` to preserve message severity and locations.
 Save traces use `ModulePreSetup.trace` directly,
 and module IR signature paths come from `Module.irSigFile`. Module-save requests require all four
