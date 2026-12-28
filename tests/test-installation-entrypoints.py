@@ -33,8 +33,8 @@ def run(command, *arguments, env, cwd, ok=True, input=None):
 
 
 def check_skill(cli, mcp, cwd, env):
-    references = ROOT / "skills/lean-beam/references"
-    pages = {path.stem: path.read_text(encoding="utf-8") for path in references.glob("*.md")}
+    workflow = ROOT / "docs/workflow"
+    pages = {path.stem: path.read_text(encoding="utf-8") for path in workflow.glob("*.md")}
 
     def skill(*args, ok=True):
         return run(cli, "skill", *args, cwd=cwd, env=env, ok=ok).stdout

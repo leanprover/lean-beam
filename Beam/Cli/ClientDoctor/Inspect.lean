@@ -317,7 +317,7 @@ def inspectClient (context : Context) (client : Client) (dirs : Array System.Fil
     report := add report .general "skill.notConfigured" .notConfigured
       (if client == .pi then "No Lean skill found for Pi's CLI workflow."
        else "No Lean skill found. Optional for MCP use.")
-      (remediation? := some s!"For agent CLI use, install the complete skills/lean-beam directory, including references. Setup: {setupGuideUrl}#install-the-lean-skill-manually.")
+      (remediation? := some s!"For agent CLI use, install the complete plugins/lean-beam/skills/lean-beam directory. Setup: {setupGuideUrl}#install-the-lean-skill-manually.")
   return report
 
 end Beam.Cli.ClientDoctor

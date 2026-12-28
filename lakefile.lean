@@ -148,7 +148,7 @@ target beamInstallerPolicy (pkg) : Unit := do
 
 /-- Rebuild embedded guidance when a topic changes, even without Lean source edits. -/
 target beamSkillPages (pkg) : Unit := do
-  let pages ← inputDir (pkg.dir / "skills/lean-beam/references") false (·.extension == some "md")
+  let pages ← inputDir (pkg.dir / "docs/workflow") false (·.extension == some "md")
   return pages.map fun _ => ()
 
 lean_lib Beam where

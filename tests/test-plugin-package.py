@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
-"""Validate plugins/lean-beam manifests, marketplaces, icon constraints, and canonical skill mirror."""
+"""Validate plugins/lean-beam manifests, marketplaces, icon constraints, and skill contents."""
 
 import json
 import os
@@ -13,7 +13,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN_ROOT = ROOT / "plugins" / "lean-beam"
-CANONICAL_SKILL = ROOT / "skills" / "lean-beam"
 PLUGIN_SKILL = PLUGIN_ROOT / "skills" / "lean-beam"
 
 
@@ -26,14 +25,6 @@ def project_version():
 
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def tree_snapshot(directory):
-    return {
-        path.relative_to(directory).as_posix(): path.read_bytes()
-        for path in sorted(directory.rglob("*"))
-        if path.is_file()
-    }
 
 
 def check_square_png(path):
@@ -133,16 +124,20 @@ def main():
         rel = f"plugins/lean-beam/{forbidden_plugin}"
         assert not has_tracked_entry(tracked, rel), f"unexpected tracked file in plugin: {rel}"
 
-    # Verify byte-identical mirror of canonical skills/lean-beam/ and LICENSE.
-    canonical_files = tree_snapshot(CANONICAL_SKILL)
-    plugin_files = tree_snapshot(PLUGIN_SKILL)
-    drift = sorted(name for name in canonical_files.keys() | plugin_files.keys()
-                   if canonical_files.get(name) != plugin_files.get(name))
-    assert not drift, (
-        "Refresh plugins/lean-beam/skills/lean-beam from skills/lean-beam "
-        "(rsync -a --delete skills/lean-beam/ plugins/lean-beam/skills/lean-beam/): "
-        f"{drift}"
-    )
+    # The same small directory ships through plugins and standalone client installs.
+    assert not has_tracked_entry(tracked, "skills/lean-beam"), "duplicate standalone skill"
+    prefix = PLUGIN_SKILL.relative_to(ROOT).as_posix() + "/"
+    expected = {"SKILL.md", "agents/openai.yaml"}
+    packaged = {name.removeprefix(prefix) for name in tracked if name.startswith(prefix)}
+    assert packaged == expected, packaged
+    files = {path.relative_to(PLUGIN_SKILL).as_posix() for path in PLUGIN_SKILL.rglob("*")
+             if path.is_file() or path.is_symlink()}
+    assert files == expected, files
+    for name in files:
+        path = PLUGIN_SKILL / name
+        assert not path.is_symlink() and path.read_bytes().strip(), path
+    skill = (PLUGIN_SKILL / "SKILL.md").read_text(encoding="utf-8")
+    assert "beam_skill" in skill and "lean-beam skill" in skill and "references/" not in skill
     assert (PLUGIN_ROOT / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes(), (
         "plugins/lean-beam/LICENSE is out of sync with LICENSE"
     )
@@ -161,7 +156,7 @@ def main():
         if logo_path.suffix.lower() == ".png":
             check_square_png(logo_path)
 
-    print(f"Agent plugin package verified (version {plugin_version}, {len(plugin_files)} mirrored skill files).")
+    print(f"Agent plugin package verified (version {plugin_version}, {len(files)} skill files).")
 
 
 if __name__ == "__main__":

@@ -98,16 +98,16 @@ If a behavior is subtle, encode it in tests before optimizing it.
 The `lean-beam` skill is Lean-only. Rocq integration and its skill belong to the separate
 [rocq-beam](https://github.com/ejgallego/rocq-beam) project; do not introduce a shared skill layer between the projects.
 
-Keep the loaded `skills/lean-beam/SKILL.md` and MCP discovery text concise. Move optional workflow
-details to `skills/lean-beam/references/` and shared MCP guidance to server instructions. Each tool
-description must still make its effects and important limits clear when read on its own. Stay within
-the budgets enforced by `tests/test-skill-budget.py` and `BeamTest.Broker.McpProjectionTest`.
+Edit the agent skill only in `plugins/lean-beam/skills/lean-beam/`. The standalone installer
+copies that same directory. Keep `SKILL.md` self-contained and limited to finding the guide
+and handling an unavailable guide. When shipping plugin changes, bump the shared version in
+all three client manifests so cached Claude Code installs receive them.
 
-`plugins/lean-beam/skills/lean-beam/` mirrors `skills/lean-beam/` byte for byte (checked in CI by
-`tests/test-plugin-package.py`). Refresh it after skill edits with
-`rsync -a --delete skills/lean-beam/ plugins/lean-beam/skills/lean-beam/`, and bump the shared
-plugin manifest `version` when publishing plugin-only updates between Beam runtime releases so
-cached Claude Code installs receive them.
+The CLI and MCP server embed `docs/workflow/`. Put shared workflow guidance in `guide.md`,
+optional details in focused topics, and shared MCP guidance in server instructions. Keep MCP
+discovery text concise. Each tool description must make its effects and important limits clear
+on its own. Stay within the budgets enforced by `tests/test-skill-budget.py` and
+`BeamTest.Broker.McpProjectionTest`.
 
 ## Public Writing
 
@@ -189,4 +189,4 @@ Helpful repo docs:
 - [docs/SETUP.md](docs/SETUP.md)
 - [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)
 - [docs/TESTING.md](docs/TESTING.md)
-- [skills/lean-beam/SKILL.md](skills/lean-beam/SKILL.md)
+- [Agent skill](plugins/lean-beam/skills/lean-beam/SKILL.md) and [workflow guide](docs/workflow/guide.md)

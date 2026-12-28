@@ -238,7 +238,7 @@ def assert_no_repo_baggage(installed_dir):
 
 
 def install_and_upgrade_claude(client, home, env, repo_pkg):
-    """Check that an update replaces the cached preview skill in a disposable marketplace."""
+    """Check that an update replaces the cached skill and removes its old guide."""
     plugin = repo_pkg / "plugins" / "lean-beam"
     manifest = plugin / ".claude-plugin" / "plugin.json"
     skill = plugin / "skills" / "lean-beam" / "SKILL.md"
@@ -252,16 +252,22 @@ def install_and_upgrade_claude(client, home, env, repo_pkg):
         assert len(matches) == 1 and matches[0]["version"] == version, matches
         return Path(matches[0]["installPath"])
 
-    # Use a distinct preview skill without depending on an old Git checkout.
-    preview = current_skill + b"\nPreview skill marker.\n"
+    # Simulate the previous package layout without depending on an old Git checkout.
+    previous = current_skill + b"\nPrevious skill marker.\n"
+    old_page = skill.parent / "references" / "guide.md"
+    old_page.parent.mkdir()
+    old_page.write_text("Old guide", encoding="utf-8")
     try:
-        manifest.write_text(json.dumps({**current, "version": "0.2.0"}), encoding="utf-8")
-        skill.write_bytes(preview)
+        manifest.write_text(json.dumps({**current, "version": "0.2.1"}), encoding="utf-8")
+        skill.write_bytes(previous)
         run(client, ["plugin", "marketplace", "add", str(repo_pkg)], home, env)
         run(client, ["plugin", "install", name], home, env)
-        cached = installed_path("0.2.0")
-        assert (cached / "skills" / "lean-beam" / "SKILL.md").read_bytes() == preview
+        cached = installed_path("0.2.1")
+        assert (cached / "skills" / "lean-beam" / "SKILL.md").read_bytes() == previous
+        assert (cached / old_page.relative_to(plugin)).is_file()
     finally:
+        old_page.unlink()
+        old_page.parent.rmdir()
         manifest.write_bytes(current_manifest)
         skill.write_bytes(current_skill)
 

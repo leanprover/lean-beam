@@ -17,7 +17,7 @@ import sys
 from urllib.parse import unquote
 
 repo = Path.cwd()
-skill_payload = repo / "skills" / "lean-beam"
+payloads = (repo / "plugins/lean-beam/skills/lean-beam", repo / "docs/workflow")
 md_files = subprocess.check_output(
     ["git", "ls-files", "*.md"],
     cwd=repo,
@@ -77,6 +77,7 @@ for rel in md_files:
     path = repo / rel
     if not path.exists():
         continue
+    payload = next((root for root in payloads if path.is_relative_to(root)), None)
     text = path.read_text(encoding="utf-8")
     for match in link_re.finditer(text):
         raw_target = match.group(1).strip()
@@ -98,10 +99,10 @@ for rel in md_files:
             dest = path.parent / target
         dest = dest.resolve(strict=False)
 
-        if path.is_relative_to(skill_payload) and (
-            target.startswith("/") or not dest.is_relative_to(skill_payload)
+        if payload is not None and (
+            target.startswith("/") or not dest.is_relative_to(payload)
         ):
-            failures.append(f"{rel}: link leaves installed skill payload: {raw_target}")
+            failures.append(f"{rel}: link leaves {payload.relative_to(repo)}: {raw_target}")
             continue
 
         try:

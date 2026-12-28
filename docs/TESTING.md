@@ -47,17 +47,17 @@ The CI check `python3 tests/test-plugin-package.py` verifies `plugins/lean-beam/
 consistency, exactly one `lean-beam` server per client, marketplace paths, unset `cwd`,
 Codex `env_vars` (`ELAN_TOOLCHAIN`, `ELAN_HOME`),
 tracked-tree cleanliness (`git ls-files`, ignoring untracked local tool files such as `.mcp.json`),
-icon constraints when present, and byte-identical mirroring of `skills/lean-beam/`. All three client
-manifests share one semver `version` (`>= Beam.Version.projectVersion`); bump the shared plugin
-manifest `version` (for example `0.2.0` → `0.2.1`) when shipping skill, manifest, or asset updates
-between Beam runtime releases so cached Claude Code installs pick up the update.
+icon constraints when present, and the two files in `plugins/lean-beam/skills/lean-beam/`.
+All three client manifests share one semver `version` (`>= Beam.Version.projectVersion`).
+Bump it when shipping skill, manifest, or asset updates so cached Claude Code installs pick up
+the update. Changes to `docs/workflow/` ship with the Beam runtime.
 
 The opt-in test copies the files listed by `git ls-files` into a temporary package. It installs
 that package in private client homes and marks only its two empty test projects as trusted in
 the temporary Claude Code home so `claude mcp list` can start the plugin server.
-For Claude Code it first installs a `0.2.0` preview with a distinct skill, then updates the
-marketplace and plugin. It checks the active installation's version and cached skill bytes,
-so a successful update command that leaves the old skill in place fails the test.
+For Claude Code it first installs a simulated `0.2.1` package with an old skill and a reference
+page, then updates the marketplace and plugin. It checks the active installation's version and
+cached skill bytes, including removal of the old page.
 
 It checks the Claude and Antigravity manifests, compares installed skills byte for byte, and
 checks that the package excludes project files such as `AGENTS.md`, `CLAUDE.md`, and
@@ -782,10 +782,10 @@ For a focused run, use `lake build beam-installation-construction-test`, then
 `python3 tests/test-installation-construction.py`.
 `python3 tests/test-installation-entrypoints.py` checks every embedded topic against its Markdown
 source through the installed CLI and both MCP toolsets with an unavailable project SDK.
-`python3 tests/test-skill-budget.py` limits both `skills/lean-beam/SKILL.md` and the embedded
-`guide.md` to 5,000 bytes each and other references to 16,000 bytes each. `McpProjectionTest`
-enforces character and serialized `tools/list` JSON byte budgets for both the `full` and `core`
-MCP toolsets; both run in the fast suite.
+`python3 tests/test-skill-budget.py` limits both the [agent skill](../plugins/lean-beam/skills/lean-beam/SKILL.md)
+and [embedded guide](workflow/guide.md) to 5,000 bytes each and other topics to 16,000 bytes each.
+`McpProjectionTest` enforces character and serialized `tools/list` JSON byte budgets for both the
+`full` and `core` MCP toolsets; both run in the fast suite.
 `python3 tests/test-mcp-application.py` runs discovery from independent frontend payloads copied
 from fresh and simulated cache-linked inputs. It retains the frontend's shared libraries but removes
 the installation manifest and target runtimes, and points `BEAM_HOME` at a missing directory.
@@ -842,8 +842,8 @@ macOS matrix is desired. Repository names and actors do not select the policy.
 
 In combined mode, macOS is skipped only when a pull request's checked-out merge has the exact
 base and head parents from its event, and every changed path is a regular, non-executable Markdown
-file in `docs/`, `skills/lean-beam/`, or the root `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`,
-and `AGENTS.md`. One exception is `skills/lean-beam/references/`. Its pages are embedded build
+file in `docs/` or the root `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md`,
+and `AGENTS.md`. One exception is `docs/workflow/`. Its pages are embedded build
 inputs, so changes there run macOS and trigger Lean Nightly on pull requests.
 Additions and deletions are checked too. Renaming source to Markdown still runs macOS.
 Unknown paths, symlinks, mode changes, an empty change list, unavailable Git history, and
