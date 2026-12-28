@@ -22,14 +22,15 @@ inductive RequestClass where
   | ordinary
   /-- `lean_drop_workspace`: installs a drop fence and is protected once started. -/
   | workspaceControl
-  /-- `beam_version`, `beam_stats`, and `ping`: never touch a workspace runtime or its fence. -/
+  /-- `beam_version`, `beam_skill`, `beam_stats`, and `ping`: never touch a workspace runtime or its fence. -/
   | observation
   deriving BEq, Repr
 
 def classify (method : String) (tool? : Option ToolName) : RequestClass :=
   match method, tool? with
   | "tools/call", some .leanDropWorkspace => .workspaceControl
-  | "tools/call", some .beamVersion | "tools/call", some .beamStats => .observation
+  | "tools/call", some .beamVersion | "tools/call", some .beamSkill
+  | "tools/call", some .beamStats => .observation
   | "ping", _ => .observation
   | _, _ => .ordinary
 

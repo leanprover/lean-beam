@@ -50,12 +50,12 @@ def ordinary_path(path):
 
 
 def documentation_path(path):
-    return (path.endswith(".md")
+    return (path.endswith(".md") and not path.startswith("skills/lean-beam/references/")
             and (path in ROOT_DOCUMENTS or path.startswith(("docs/", "skills/lean-beam/"))))
 
 
 def source_path(path):
-    return (path.startswith(("Beam/", "native/", "scripts/"))
+    return (path.startswith(("Beam/", "native/", "scripts/", "skills/lean-beam/references/"))
             or ("/" not in path and path.endswith(".lean")) or platform_test_path(path))
 
 

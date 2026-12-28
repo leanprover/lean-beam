@@ -12,6 +12,7 @@ import Beam.Lean.Workspace
 import Beam.Mcp.Protocol
 import Beam.Mcp.Reporting
 import Beam.Mcp.SetupError
+import Beam.Skill
 import Beam.System
 import Beam.Workspace
 import Beam.Version
@@ -840,6 +841,15 @@ def Internal.handleToolCall
     let result ← handleBeamVersion state opts
     Internal.traceMcp s!"tools/call version complete id={req.id.label} tool={params.name.key}"
     return .ok result
+  if params.name == .beamSkill then
+    let topic ← match optionalField? (α := String) params.arguments "topic" with
+      | .ok topic? => pure (topic?.getD Skill.defaultTopic)
+      | .error _ => return .ok <| callToolErrorResult <| OutputError.invalidInput "topic must be a string"
+    let some markdown := Skill.markdown? topic
+      | return .ok <| callToolErrorResult <| OutputError.invalidInput
+          "unknown skill topic. Call beam_skill with {} for available topics."
+    return .ok <| callToolResult <| Json.mkObj [
+      ("topic", toJson topic), ("topics", toJson Skill.topics), ("markdown", toJson markdown)]
   if params.name == .beamStats then
     let result ← handleBeamStats state
     Internal.traceMcp s!"tools/call stats complete id={req.id.label} tool={params.name.key}"
