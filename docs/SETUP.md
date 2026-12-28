@@ -722,8 +722,11 @@ installation, restart the server and refresh the client's tool list.
 If MCP discovery returns `-32024`, the server is busy. Wait for capacity and retry discovery.
 If a successful `tools/list` omits `beam_skill`, check `beam_version` on that connection.
 If the CLI rejects `skill` as unknown, check `lean-beam version` on that executable.
-For older installations, follow [Setup and identity](workflow/troubleshooting.md#setup-and-identity).
-Different builds can share a version number.
+Beam builds with and without the guide can both report `0.2.0`. Updating a client plugin
+alone cannot add a missing command to the CLI or server. Check for duplicate registrations
+and stale executables, then upgrade the selected Beam installation. For bundled Beam,
+follow the [toolchain instructions](#use-beam-bundled-with-lean). See
+[Setup and identity](workflow/troubleshooting.md#setup-and-identity) for cleanup and recovery.
 
 ## Install The Lean Skill Manually
 

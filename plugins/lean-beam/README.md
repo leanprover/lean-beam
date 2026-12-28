@@ -23,6 +23,10 @@ Verify in the environment used to start your client:
 lean-beam-mcp --version
 ```
 
+This checks which server the shell would start. Some bundled builds report Beam `0.2.0`
+and lack `beam_skill`. Updating the plugin alone cannot add the guide to an older server.
+[Verify the plugin](#verify-the-plugin) on the actual connection after installation.
+
 ## Install
 
 ### Claude Code
