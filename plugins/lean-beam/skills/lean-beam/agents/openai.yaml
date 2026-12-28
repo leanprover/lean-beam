@@ -1,0 +1,11 @@
+# Copyright (c) 2026 Lean FRO LLC. All rights reserved.
+# Released under Apache 2.0 license as described in the file LICENSE.
+# Author: Emilio J. Gallego Arias
+
+interface:
+  display_name: "Lean Beam"
+  short_description: "Lean probes, sync, and exact chaining"
+  default_prompt: "Use $lean-beam for this Lean project. Read the guide from the connected Beam MCP server or the selected Lean Beam CLI first."
+
+policy:
+  allow_implicit_invocation: true

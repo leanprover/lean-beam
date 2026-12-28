@@ -25,6 +25,7 @@ run_step "task priority checks" bash scripts/check-task-priority.sh
 run_step "runtime boundary" python3 tests/test-runtime-boundary.py
 run_step "Markdown links" bash scripts/check-markdown-links.sh
 run_step "skill budget" python3 tests/test-skill-budget.py
+run_step "agent plugin package" python3 tests/test-plugin-package.py
 run_quiet_step "toolchain registry validation" python3 scripts/ci-toolchains.py
 run_step "toolchain CI matrix" python3 tests/test-toolchain-ci-matrix.py
 run_step "macOS profile selection" python3 tests/test-ci-macos.py

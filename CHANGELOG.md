@@ -23,6 +23,10 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 - Read workflow guidance from the selected CLI with `lean-beam skill` or from the connected
   MCP server with `beam_skill`. The installed agent skill now directs agents to that guide.
+- Install the Lean Beam skill and register an existing MCP server through the Codex or
+  Claude Code repository marketplace or the Antigravity plugin. Plugin version `0.2.1`
+  refreshes the skill for users of the `0.2.0` preview
+  ([#408](https://github.com/leanprover/lean-beam/pull/408), @ejgallego).
 - Antigravity (`agy`) skill installation, MCP registration (`--agy`, `--agy-mcp`,
   `--agy-home`, `BEAM_AGY_HOME`), and `lean-beam doctor clients agy` inspection.
   Registration updates `mcp_config.json` atomically, preserves user settings, refuses

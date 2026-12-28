@@ -450,9 +450,10 @@ Official elan Windows distribution remains deferred until the current containing
 bundled Beam revision are qualified together. Native build or test success alone does not establish
 readiness for that distribution.
 
-- The agent skill ships in the source checkout. Install it with the checkout installer or
-  [copy the complete skill directory manually](SETUP.md#install-the-lean-skill-manually); it is not
-  yet published through a registry or marketplace flow.
+- [Repository-hosted plugins](SETUP.md#agent-plugins-codex-claude-code-and-antigravity)
+  install the skill and register an existing MCP executable. Public directory listings are
+  pending. The checkout installer and [manual skill setup](SETUP.md#install-the-lean-skill-manually)
+  remain available for other clients and CLI-only workflows.
 - Rocq goal inspection and its agent skill are available in the separate, frozen [rocq-beam](https://github.com/ejgallego/rocq-beam) project.
 
 ## Direction
@@ -462,8 +463,8 @@ Near-term work is mostly about hardening and simplifying:
 - keep the base `runAt` request small
 - preserve strict per-request isolation
 - reduce packaging and workspace rough edges
-- publish a smoother distribution path, likely GitHub-backed install for Codex and plugin
-  marketplace packaging for Claude
+- publish Beam to client public plugin directories (adding official plugin artwork and directory
+  listing metadata on top of the repository-hosted plugin package)
 - improve stale-dependency handling, especially by moving structured stale-dependency metadata into
   Lean's native stale-dependency signal instead of broker-side reconstruction
 - upstream structured JSON-RPC error data for Lean request failures, so plugin-level
