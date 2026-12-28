@@ -18,6 +18,10 @@ elan which lean-beam-mcp  # check the project's SDK
 command -v lean-beam-mcp  # check the command on PATH
 ```
 
+Even older Elan versions can find the SDK binary with `elan which`. For proxy dispatch,
+`command -v` must point to Elan's proxy (normally `~/.elan/bin/lean-beam-mcp`). If it finds
+a standalone server or nothing, check `elan --version` and the client's `PATH` order.
+
 For a standalone installation on Linux or macOS, clone
 [leanprover/lean-beam](https://github.com/leanprover/lean-beam), run `./scripts/install-beam.sh`,
 skip agent registration and put the wrapper directory (normally `~/.local/bin`) first on `PATH`.
@@ -69,8 +73,14 @@ agy plugin install https://github.com/leanprover/lean-beam/tree/main/plugins/lea
 ```
 
 Inspect installed plugins with `agy plugin list`. Antigravity launches the MCP server from the
-plugin directory. If you rely on Elan to select a bundled SDK, set `ELAN_TOOLCHAIN` before
-starting the client or register the absolute path to the SDK's server manually.
+plugin directory. When using Elan proxies, set `ELAN_TOOLCHAIN` for the client process to
+the project's toolchain name. This also selects the SDK for `lean` and `lake` in shells that
+inherit the variable.
+
+To pin only the server, disable or uninstall the plugin first. Then
+[register the SDK's absolute server path](https://github.com/leanprover/lean-beam/blob/main/docs/SETUP.md#antigravity-agy)
+and [install the skill manually](https://github.com/leanprover/lean-beam/blob/main/docs/SETUP.md#install-the-lean-skill-manually).
+Keep only one Beam server enabled.
 
 ## Verify the plugin
 

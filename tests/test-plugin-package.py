@@ -123,7 +123,9 @@ def main():
         path = PLUGIN_SKILL / name
         assert not path.is_symlink() and path.read_bytes().strip(), path
     skill = (PLUGIN_SKILL / "SKILL.md").read_text(encoding="utf-8")
-    assert "elan which lean-beam" in skill and "docs/SETUP.md#read-the-guide-from-beam" in skill
+    # Standalone users must be able to find their CLI even when the SDK lacks Beam.
+    assert "command -v lean-beam" in skill and "elan which lean-beam" in skill
+    assert "docs/SETUP.md#read-the-guide-from-beam" in skill
     assert "beam_skill" in skill and "lean-beam skill" in skill and "references/" not in skill
     assert (PLUGIN_ROOT / "LICENSE").read_bytes() == (ROOT / "LICENSE").read_bytes(), (
         "plugins/lean-beam/LICENSE is out of sync with LICENSE"

@@ -276,7 +276,7 @@ def install_and_upgrade_claude(client, home, env, repo_pkg):
     return installed_path(current["version"])
 
 
-def configure_elan_projects(projects, fake, env):
+def configure_elan_projects(projects, plugin_dir, fake, env):
     """Use real Elan dispatch with two local SDKs and a separate ELAN_HOME."""
     executable = shutil.which("elan")
     if not executable:
@@ -285,7 +285,11 @@ def configure_elan_projects(projects, fake, env):
     proxy = elan.with_name("lean-beam-mcp")
     if not proxy.is_file() or not proxy.samefile(elan):
         raise RuntimeError(f"expected an Elan proxy at {proxy}")
+    standalone = fake.with_name("lean-beam")
+    standalone.write_text('#!/bin/sh\n[ "$1" = skill ] && echo "standalone guide"\n', encoding="utf-8")
+    standalone.chmod(0o755)
     del env["ELAN_TOOLCHAIN"]
+    standalone_env = env.copy()  # The standalone wrapper precedes the proxies on PATH.
     env["PATH"] = str(elan.parent) + os.pathsep + env["PATH"]
     servers = {}
     for index, project in enumerate(projects):
@@ -300,11 +304,22 @@ def configure_elan_projects(projects, fake, env):
         missing = subprocess.run([elan, "which", "lean-beam"], cwd=project, env=env,
                                  capture_output=True, timeout=REQUEST_TIMEOUT_SECONDS)
         assert missing.returncode and not missing.stdout, missing
+        wrapper = run("sh", ["-c", "command -v lean-beam"], project, standalone_env).strip()
+        assert Path(wrapper).samefile(standalone), wrapper
+        assert run(wrapper, ["skill"], project, standalone_env).strip() == "standalone guide"
         shutil.copy2(fake, binary / "lean-beam")
         shutil.copy2(fake, binary / "lean-beam-mcp")
         cli = run(elan, ["which", "lean-beam"], project, env).strip()
         assert Path(cli).samefile(binary / "lean-beam"), cli
-        servers[str(project.resolve())] = str((binary / "lean-beam-mcp").resolve())
+        server = (binary / "lean-beam-mcp").resolve()
+        servers[str(project.resolve())] = str(server)
+        # SDK lookup can succeed even when a standalone command shadows the proxy.
+        found = run(elan, ["which", "lean-beam-mcp"], project, standalone_env)
+        launched = run("lean-beam-mcp", ["--version"], project, standalone_env)
+        assert Path(found.strip()).samefile(server) and Path(launched.strip()).samefile(fake)
+        # Model Antigravity's launch directory with a real proxy and a process override.
+        pinned = run("lean-beam-mcp", ["--version"], plugin_dir, {**env, "ELAN_TOOLCHAIN": name})
+        assert Path(pinned.strip()).samefile(server), pinned
     return servers
 
 
@@ -336,6 +351,9 @@ def main():
         log = base / "launches.jsonl"
         fake = binary / "lean-beam-mcp"
         fake.write_text(f"#!{sys.executable}\n" + f"log = {str(log)!r}\n" + '''import json, os, sys
+if sys.argv[1:] == ["--version"]:
+    print(os.path.realpath(__file__))
+    sys.exit(0)
 with open(log, "a") as output:
     output.write(json.dumps({
         "cwd": os.getcwd(),
@@ -363,7 +381,7 @@ for line in sys.stdin:
         projects = [base / "project one", base / "project two"]
         for project in projects:
             project.mkdir()
-        servers = configure_elan_projects(projects, fake, env) if args.elan else {}
+        servers = configure_elan_projects(projects, plugin_dir, fake, env) if args.elan else {}
         if "claude" in clients:
             # Claude Code 2.1.347 checks plugin stdio servers only in trusted folders.
             # Seed just these two projects in the disposable client home.

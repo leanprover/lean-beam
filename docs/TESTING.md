@@ -71,8 +71,10 @@ proof execution, and native Windows clients outside its scope.
 Run `python3 tests/test-agent-plugins.py --elan` with Elan 4.3.0 or newer to check Codex and
 Claude Code with real Elan proxies. The fixture links two mock SDKs in a disposable `ELAN_HOME`,
 clears `ELAN_TOOLCHAIN` and verifies that `elan which lean-beam` and the plugin's actual server
-launch follow each project's `lean-toolchain`. Antigravity launches from the plugin directory
-and is covered by the environment forwarding check above.
+launch follow each project's `lean-toolchain`. It checks that a standalone wrapper first on
+`PATH` works when the SDK lacks Beam and can shadow a bundled server even when SDK lookup
+succeeds. It also launches the real Elan proxy from the plugin directory with `ELAN_TOOLCHAIN`
+set to simulate Antigravity. The environment forwarding check above covers the actual client.
 
 Before submitting to Claude’s public directory, run
 `claude plugin validate --strict --profile directory plugins/lean-beam`. Directory validation

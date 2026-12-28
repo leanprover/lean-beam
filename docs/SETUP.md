@@ -119,6 +119,10 @@ elan which lean-beam-mcp  # server inside the selected SDK
 command -v lean-beam-mcp  # command found on PATH, normally the Elan proxy
 ```
 
+Even older Elan versions can find the SDK binary with `elan which`. For proxy dispatch,
+`command -v` must point to Elan's proxy (normally `~/.elan/bin/lean-beam-mcp`). If it finds
+a standalone server or nothing, check `elan --version` and the client's `PATH` order.
+
 For direct CLI use, resolve the executable once from that same directory.
 
 ```bash
@@ -714,7 +718,11 @@ exit `0` from static inspection does not establish connectivity or loaded tools.
 ## Read The Guide From Beam
 
 A skill installed in an agent can outlive several Beam installations. Ask the executable you
-will use for its own guide. These commands work without a Lean project or a running session.
+will use for its own guide. To select a standalone CLI, use its absolute wrapper path (normally
+`$HOME/.local/bin/lean-beam`) or put the wrapper directory first on `PATH`. Check with
+`command -v lean-beam`. If an Elan proxy appears first, a bare command selects bundled Beam
+and can fail even with a working standalone installation. Once selected, the executable can
+print the guide without a Lean project or a running session.
 
 ```bash
 lean-beam skill              # print the guide as Markdown
@@ -849,10 +857,16 @@ Claude Code skips plugin health checks in untrusted folders. If `claude mcp list
 
 **Antigravity CLI `1.5.32`** starts plugin servers in the installed plugin directory
 (`~/.gemini/config/plugins/lean-beam`). Elan cannot see the project's `lean-toolchain` from
-there. Set `ELAN_TOOLCHAIN` for the client process to the project's toolchain name. This affects
-all projects opened by that process. Alternatively, use [manual registration](#antigravity-agy)
-with the absolute server path from the SDK, or put a standalone Beam installation first on
-`PATH` to serve multiple installed targets.
+there. Choose one setup.
+
+- **Plugin with Elan** — set `ELAN_TOOLCHAIN` for the client process to the project's toolchain
+  name. This also selects the SDK for `lean` and `lake` in every shell that inherits the variable,
+  even in other projects.
+- **Plugin with standalone Beam** — put the standalone wrapper directory first on the client's
+  `PATH` to serve multiple installed targets.
+- **Manual setup** — disable or uninstall the plugin first. Then copy the
+  [skill directory](#install-the-lean-skill-manually) to `~/.gemini/config/skills/lean-beam`
+  and [register the SDK's absolute server path](#antigravity-agy). This pins only the server.
 
 For Codex and Claude Code, `doctor clients` inspects manual client configuration and skill
 locations and does not inventory installed plugins; use each client's plugin and MCP views. For
@@ -1088,7 +1102,8 @@ MCP stdio (`lean-beam-mcp`) is recommended in Antigravity so agent sessions avoi
 loopback TCP restrictions. With Remote-SSH, install and configure Beam on the host running the
 agent and use an executable path valid on that host.
 
-For manual registration, run `agy mcp add lean-beam -- "/absolute/path/to/lean-beam-mcp"` or edit
+Disable or uninstall the Beam plugin before adding a manual server to avoid duplicate registrations.
+Run `agy mcp add lean-beam -- "/absolute/path/to/lean-beam-mcp"` or edit
 the `lean-beam` entry under `mcpServers` in `~/.gemini/config/mcp_config.json`.
 
 ```json
