@@ -6,7 +6,6 @@ Author: Emilio J. Gallego Arias
 
 import Lean
 import Lean.Elab.Term
-import Lake.Build.Targets
 import Beam.Installation.BundledOptions
 import Beam.Path
 import Beam.Runtime
@@ -25,14 +24,6 @@ elab "toolchainBuildMode" : term => do
 
 /-- Fixed at build time; runtime environment variables cannot change this policy. -/
 def enabled : Bool := toolchainBuildMode
-
-elab "lakeDeferredCompilationCapability" : term => do
-  let stx ← if (← getEnv).contains (.str `Lake.ModuleOutputDescrs "c?") then
-    `(term| true) else `(term| false)
-  Lean.Elab.Term.elabTerm stx none
-
-/-- Build-time capability used by native distribution qualification. -/
-def lakeSupportsDeferredCompilation : Bool := lakeDeferredCompilationCapability
 
 /-- Paths belonging to one containing SDK. Only the installation adapter interprets this layout. -/
 structure Layout where
