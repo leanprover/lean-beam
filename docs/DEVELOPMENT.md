@@ -567,7 +567,7 @@ Use `StderrCapture.awaitCompletion` to observe EOF, a source error, or an unfini
 within a bound; none of these outcomes alone proves that the writer exited. Report an open pipe
 only when that bounded drain has not completed.
 Use `IO.Process.Child.kill` followed by a bounded exit wait for forced termination. On supported
-Lean toolchains, the [runtime implementation](https://github.com/leanprover/lean4/blob/v4.35.0/src/runtime/process.cpp#L392-L399)
+Lean toolchains, the [runtime implementation](https://github.com/leanprover/lean4/blob/v4.36.0/src/runtime/process.cpp)
 already uses `SIGKILL` on POSIX and `TerminateProcess` on Windows; a separate kill subprocess adds
 no stronger termination guarantee.
 
@@ -1105,20 +1105,16 @@ superseded stable points use local qualification.
 inclusion of the pinned default, and rejection of every unpinned RC. It emits the validated entries
 as a JSON array for the compatibility matrix; the workflow does not maintain another version list.
 
-The remaining shim spans the supported release lines and pinned nightly development target.
-Re-check it when those targets change and delete obsolete compatibility code rather than preserving
-stale branches.
-
-- `Beam/Broker/LakeSave.lean`: `mkModuleOutputDescrsCompat` selects the supported Lake output
-  descriptor for generated C: 4.34–4.35 require `c`, while 4.36+ and nightly-2026-10-13 use
-  optional `c?`. Beam supplies `some c` on that shape because saves write generated C.
-
-Lean v4.34 is the minimum supported release. Save traces use `ModulePreSetup.trace` directly,
+Lean 4.36 is the minimum supported release. The worker follows `Lean.Elab.runFrontend`
+when merging code-quality entries and recording text lints. Keep the two internal Lean imports
+in `Beam/LSP/SaveFrontend.lean` isolated until all supported SDKs provide a public replacement.
+The broker uses `Lake.LogEntry.ofSerialMessage` to preserve message severity and locations.
+Save traces use `ModulePreSetup.trace` directly,
 and module IR signature paths come from `Module.irSigFile`. Module-save requests require all four
 companion paths: `.olean.server`, `.olean.private`, `.ir`, and `.ir.sig`. Worker diagnostics use
 `EditableDocumentCore.collectCurrentDiagnostics`, request `FileSource` instances return
 `DocumentUri`, and saves use `Lean.Compiler.LCNF.emitC` and the postponed-compilation extension
-directly. No pre-v4.34 API selection remains. The transport still uses `Std.Internal.UV.TCP`
+directly. The transport still uses `Std.Internal.UV.TCP`
 directly so interruption and timeout can cancel the exact pending receive.
 
 CLI request and owner signal scopes use `try`/`finally` around successfully started subscriptions.
@@ -1131,12 +1127,9 @@ signal policy, not independently nestable library-local dispositions. On POSIX, 
 SIG_DFL when the last watcher stops, rather than restoring arbitrary previous dispositions.
 On Windows, stopping removes the watcher from libuv's console-handler dispatch tree.
 
-CLI interrupt watchers stop their signal handler with `Std.Internal.UV.Signal.stop`. The runtime
-already releases the pending promise in 4.34–4.35, although those releases' Lean API comments claim
-otherwise; see the [4.34.1 runtime implementation](https://github.com/leanprover/lean4/blob/v4.34.1/src/runtime/uv/signal.cpp).
-An extra `Signal.cancel` call is not needed to release that wait. A failed `Signal.next` has no
-subscription to stop: release the native object and propagate the start error. Calling `stop` after
-a failed start can double-release the loop reference on 4.34. The native watcher regression
+CLI interrupt watchers stop their signal handler with `Std.Internal.UV.Signal.stop`, which
+releases the pending promise. A failed `Signal.next` has no subscription to stop. Release
+the native object and propagate the start error. The native watcher regression
 (`python3 tests/test-interrupt-watcher.py`, using the executable, plugin, and daemon-fixture
 builds listed in `tests/test-beam-fast.sh`) checks pending
 waiters on normal and exceptional exits. On POSIX it also checks INT/TERM/HUP delivery, retained stop
@@ -1150,12 +1143,6 @@ The acquisition regression gates runtime resolution, latches the borrowed cancel
 then releases acquisition of a real fixture daemon. It joins the owned task before checking the
 nonzero exit, absent readiness, reaped daemon, and removed session descriptor. Signal delivery is
 tested separately, so this exit-status regression does not depend on signal scheduling.
-
-Lean 4.34–4.35 retain an upstream race between one-shot callback completion and `Signal.stop`.
-The ownership-ordering fixes in [Lean #14793](https://github.com/leanprover/lean4/pull/14793) and
-[Lean #15523](https://github.com/leanprover/lean4/pull/15523) are present from 4.36 onward.
-Passing lifecycle tests does not establish race-free one-shot teardown on the older targets;
-backporting those fixes or changing the supported-version floor is separate support-window work.
 
 Cancellation polling returns the stop before interruption diagnostics are printed. Forced owner
 cleanup attempts child termination and exit collection before printing its diagnostic. A stderr

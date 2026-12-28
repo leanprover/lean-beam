@@ -154,13 +154,9 @@ def Placeholder.mkGoal (p : Placeholder) : MetaM MVarId := do
 def Placeholder.proofState (p : Placeholder) : RequestM ProofState :=
   p.ctx.runMetaM {} do proofStateOfGoalList [← p.mkGoal]
 
--- Lean 4.35 moved parsed-command lookup from the server API to the language API.
--- Select the public API while elaborating this definition; there is no runtime fallback.
 def findParsedCommandAt (doc : FileWorker.EditableDocument) (pos : String.Pos.Raw) :
-    ServerTask (Option Language.Lean.CommandParsedSnapshot) := by
-  first
-  | exact (Language.Lean.findCmdParsedSnap doc.initSnap doc.meta.text pos).asServerTask
-  | exact Lean.Server.RequestM.findCmdParsedSnap doc pos
+    ServerTask (Option Language.Lean.CommandParsedSnapshot) :=
+  (Language.Lean.findCmdParsedSnap doc.initSnap doc.meta.text pos).asServerTask
 
 private partial def hasPlaceholderSyntaxAt (stx : Syntax) (pos : String.Pos.Raw) : Bool :=
   match stx.getRange? (canonicalOnly := true) with

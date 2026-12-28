@@ -250,7 +250,7 @@ private def completionReply (description : Beam.Runtime.Description) (root gate 
             request.resolveError .requestCancelled "completion acknowledgement suppressed"
           else if case == "malformed-completion" then
             -- An old success payload is not a completion acknowledgement.
-            request.resolveResponse <| toJson ({ version := 1, textHash := 0 } :
+            request.resolveResponse <| toJson ({ version := 1, textHash := 0, messages := #[] } :
               Beam.LSP.Save.SaveArtifactsResult)
           else
             request.resolveResponse <| toJson (Beam.LSP.Save.SaveArtifactsCompletion.failure

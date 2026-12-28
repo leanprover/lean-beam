@@ -349,6 +349,12 @@ A successful save means that the synced server snapshot passed Beam's readiness 
 written as a Lake module artifact. It does not mean that Lean batch elaboration was rerun, and it
 does not certify that the resulting artifact is identical to one produced by `lake build`.
 
+Both `save` and `close-save` record the snapshot's reportable Lean messages in the Lake trace.
+Client diagnostic filters and display limits do not trim that log. A later incremental build can
+replay warnings, including uses of `sorry`, and fail under `--wfail`. The module also carries
+text lints and recorded code-quality entries for `lake lint`. Save an affected file again to
+replace a checkpoint made by a version that omitted these records.
+
 Server and batch elaboration coincide in almost all ordinary Lean code. Custom elaboration code can
 still observe server mode or otherwise choose different behavior in the two contexts. Beam
 intentionally accepts that exceptional distinction to make repeated one-module checkpoints much

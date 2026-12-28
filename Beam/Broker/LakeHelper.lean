@@ -47,6 +47,8 @@ structure LeanSaveOutputs where
 /-- Prepared target metadata and output paths; the broker owns trace finalization. -/
 structure LeanSaveSpec extends LeanSaveOutputs where
   moduleName : String
+  /-- Lake renders diagnostics relative to the owning package, which can differ from the workspace. -/
+  logFileName : String
   traceMetadata : Json
   deriving FromJson, ToJson
 

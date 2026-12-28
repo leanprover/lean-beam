@@ -218,6 +218,12 @@ Additional Beam lanes:
 - [tests/test-beam-toolchain-compat.sh](../tests/test-beam-toolchain-compat.sh) `<toolchain>`: exact
   validated or release-line-compatible bundle qualification, admission diagnostics, module save/replay
   (including the required `.ir.sig` companion), and stale-import diagnostic wording compatibility
+- [tests/test-save-replay.py](../tests/test-save-replay.py) compares a batch build with
+  `save` and `close-save` on the selected SDK. It requires replay without rebuilding, checks
+  warnings and information, `--wfail`, text lints, code-quality metrics and C initialization,
+  then rebuilds the same sources as a control. The toolchain compatibility suite supplies
+  the test installation. For a standalone comparison, pass `--toolchain TOOLCHAIN` and
+  `--installation PATH`. Omitting the installation uses the SDK's bundled Beam.
 - [tests/test-save-trace-format.py](../tests/test-save-trace-format.py): independent target-Lake
   decoding and artifact-hash verification of a broker-written trace, plus a POSIX file-size-limit
   regression for buffered write failure. Fast and native qualification run it. Repeat

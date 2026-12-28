@@ -1337,7 +1337,7 @@ prompt_toolchain_selection() {
       fi
     done
   )
-  printf '\nFor a different set, enter numbers or exact versions (e.g. 2, 4.34.0).\n' >&2
+  printf '\nFor a different set, enter numbers or exact versions (e.g. 2, 4.36.0).\n' >&2
   printf 'Use custom:<name> to select a linked toolchain.\n' >&2
   while true; do
     if [ -n "${prepared_local_toolchains[*]-}" ] ||

@@ -488,28 +488,10 @@ Near-term work is mostly about hardening and simplifying:
 Current supported release lines, the repository default, and minimum-version rationale live in
 [Compatibility Policy](COMPATIBILITY.md#current-targets) and the toolchain registries.
 
-- Lean 4.34 and 4.35 still require the generated-C descriptor adapter in
-  `Beam/Broker/LakeSave.lean`. Its selection happens during elaboration, so removing it would not
-  eliminate per-request dispatch and does not justify retiring those stable releases under the
-  [minimum-version change rule](COMPATIBILITY.md#change-rule).
-- Lean 4.36+ already includes upstream [timer/signal fixes](https://github.com/leanprover/lean4/pull/15523),
-  [type-class cache restoration fixes](https://github.com/leanprover/lean4/pull/15355), and the
-  [UTF-8 conversion leak fix](https://github.com/leanprover/lean4/pull/15654) without retiring older
-  targets.
-- [`lake samply`](https://github.com/leanprover/lean4/pull/12545) can be used for native executable
-  profiles with demangled Lean names without raising the product minimum.
-- Evaluating [`String.fromUTF8Lossy`](https://github.com/leanprover/lean4/pull/15651) for preserving
-  readable subprocess stderr around invalid UTF-8 bytes needs a 4.36 minimum; that diagnostic
-  improvement alone does not justify dropping older supported releases.
-- Preserve the distinct-compiler coverage in `tests/save_olean_project` before reducing support to
-  a single release line; custom, nightly, and rebuilt toolchains still need exact fingerprints and
-  target-specific Lake helpers.
-
-Signal watcher teardown is independent of the minimum version: `Signal.stop` already releases its
-pending promise on 4.34–4.35, despite their stale API documentation. See the
-[compatibility notes](DEVELOPMENT.md#lean-compatibility-shims) and the watcher lifecycle regression
-in `tests/test-interrupt-watcher.py`. The process I/O APIs do not provide cancellable synchronous
-pipe reads, so bounded stderr draining and process cleanup remain necessary.
+Lean 4.36 is the minimum for the per-command code-quality tasks used by checkpoint
+serialization. The `tests/save_olean_project` fixture uses that version to exercise a compiler
+distinct from the repository default. Custom, nightly and rebuilt toolchains still need exact
+fingerprints and target-specific Lake helpers.
 
 ## Release Priorities
 

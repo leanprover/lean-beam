@@ -346,6 +346,8 @@ class InstallerRegistryTests(unittest.TestCase):
             "leanprover/lean4:v4.32.0-rc1",
             "leanprover/lean4:v4.33.0", "leanprover/lean4:v4.33.1", "leanprover/lean4:v4.33.2",
             "leanprover/lean4:v4.33.0-rc1",
+            "leanprover/lean4:v4.34.0-rc1", "leanprover/lean4:v4.34.1",
+            "leanprover/lean4:v4.35.0-rc1", "leanprover/lean4:v4.35.0",
         ]
         for toolchain in retired_toolchains:
             with self.subTest(toolchain=toolchain):
@@ -532,8 +534,8 @@ class InstallerRegistryTests(unittest.TestCase):
             for name in ["validated-lean-toolchains", "compatible-lean-release-lines"]
         }
         pinned = (ROOT / "lean-toolchain").read_text().strip()
-        for toolchain in ["leanprover/lean4:v4.34.0", "leanprover/lean4:v4.34.1",
-                          "leanprover/lean4:v4.34.2", "leanprover/lean4:v4.34.0-rc1"]:
+        for toolchain in ["leanprover/lean4:v4.36.0", "leanprover/lean4:v4.36.1",
+                          "leanprover/lean4:v4.36.2", "leanprover/lean4:v4.36.0-rc1"]:
             with self.subTest(toolchain=toolchain):
                 result = self.run_installer(
                     registries=registries, pinned=pinned, args=("--toolchain", toolchain),

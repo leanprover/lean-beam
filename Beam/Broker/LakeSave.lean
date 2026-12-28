@@ -11,7 +11,6 @@ import Lake.Build.Targets
 import Lake.Build.Job.Monad
 import Lake.Build.Common
 import Lake.Build.InitFacets
-import Lean.Elab.Term
 import Beam.Broker.Config
 import Beam.Broker.Errors
 import Beam.Broker.LakeEnv
@@ -26,43 +25,10 @@ namespace Beam.Broker
 
 open Lake
 
-private def moduleOutputOptionalCName : Name :=
-  .str (.str (.str .anonymous "Lake") "ModuleOutputDescrs") "c?"
-
--- Lake 4.36 (starting with v4.36.0-rc1) makes `c` optional for postponed code generation. Beam saves
--- generated C, so that record shape must carry `some c` rather than leave the output absent.
--- Select the record shape at elaboration time so save traces work across the supported range.
-elab "mkModuleOutputDescrsCompat(" isModule:term ", " olean:term ", " oleanServer:term ", "
-    oleanPrivate:term ", " ilean:term ", " ir:term ", " irSig:term ", " c:term ", " bc:term ")" : term => do
-  let outputs ← if (← getEnv).contains moduleOutputOptionalCName then
-    `(term| ({
-      isModule := $isModule
-      olean := $olean
-      oleanServer? := $oleanServer
-      oleanPrivate? := $oleanPrivate
-      ilean := $ilean
-      ir? := $ir
-      irSig? := $irSig
-      c? := some $c
-      bc? := $bc
-    } : ModuleOutputDescrs))
-  else
-    `(term| ({
-      isModule := $isModule
-      olean := $olean
-      oleanServer? := $oleanServer
-      oleanPrivate? := $oleanPrivate
-      ilean := $ilean
-      ir? := $ir
-      irSig? := $irSig
-      c := $c
-      bc? := $bc
-    } : ModuleOutputDescrs))
-  Lean.Elab.Term.elabTerm outputs none
-
 /-- Helper-local preparation retains live Lake values, with no delegated alternative. -/
 structure LocalLeanSaveSpec extends LeanSaveOutputs where
   moduleName : String
+  logFileName : String
   depTrace : BuildTrace
 
 structure SourceSnapshot where
@@ -80,6 +46,7 @@ private def quietTraceConfig : BuildConfig :=
 
 private structure SaveTraceInputs where
   trace : BuildTrace
+  logFileName : String
   isModule : Bool
   sourceMatchesSnapshot : Bool
 
@@ -91,6 +58,7 @@ private def buildDepTraceJob
       let input ← (← mod.input.fetch).await
       return {
         trace := setup.trace
+        logFileName := mkRelPathString (relPathFrom mod.pkg.dir setup.srcFile)
         isModule := setup.isModule
         sourceMatchesSnapshot := input.trace.hash == snapshot.hash &&
           input.trace.mtime.sec == snapshot.mtime.sec &&
@@ -187,6 +155,7 @@ def computeSaveSpecification
       | .error failure => return .error failure
     pure <| .ok {
       moduleName := mod.name.toString
+      logFileName := inputs.logFileName
       oleanPath := mod.oleanFile
       oleanServerPath? := if inputs.isModule then some mod.oleanServerFile else none
       oleanPrivatePath? := if inputs.isModule then some mod.oleanPrivateFile else none
@@ -231,12 +200,11 @@ private def leanSaveOutputs (outputs : LeanSaveOutputs) : IO ModuleOutputDescrs 
   let irSig? ← outputs.irSigPath?.mapM (fun path => hashDescr path "ir.sig")
   let c ← hashDescr outputs.cPath "c"
   let bc? ← outputs.bcPath?.mapM (fun path => hashDescr path "bc")
-  pure <| mkModuleOutputDescrsCompat(
-    isModule, olean, oleanServer?, oleanPrivate?, ilean, ir?, irSig?, c, bc?)
+  pure { isModule, olean, oleanServer?, oleanPrivate?, ilean, ir?, irSig?, c? := some c, bc? }
 
 /-- Write one fresh private candidate after the artifact producer has settled.
 The publication plan owns the directory, cleanup, and eventual canonical rename. No handle escapes. -/
-def writePrivateSaveTrace (spec : LeanSaveSpec) : IO Unit := do
+def writePrivateSaveTrace (spec : LeanSaveSpec) (messages : Array SerialMessage) : IO Unit := do
   let schema ← IO.ofExcept <| spec.traceMetadata.getObjValAs? String "schemaVersion"
   let expectedSchema ← IO.ofExcept <|
     (toJson (BuildMetadata.ofStub (Hash.ofNat 0))).getObjValAs? String "schemaVersion"
@@ -244,8 +212,11 @@ def writePrivateSaveTrace (spec : LeanSaveSpec) : IO Unit := do
     throw <| IO.userError <|
       s!"unsupported Lake trace schema '{schema}'. {externalLakeBuildProcedure}"
   let outputs ← leanSaveOutputs spec.toLeanSaveOutputs
-  -- Preserve the target's dependency metadata; only completed output descriptors change.
+  -- Follow Lake.compileLeanModule without the stdout JSON round trip.
+  let log : Lake.Log := { entries := messages.map fun msg =>
+    Lake.LogEntry.ofSerialMessage { msg with fileName := spec.logFileName } }
   let metadata := spec.traceMetadata.setObjVal! "outputs" (toJson outputs)
+    |>.setObjVal! "log" (toJson log)
   IO.FS.withFile spec.tracePath .writeNew fun handle => do
     handle.putStr metadata.pretty
     -- Report buffered write failures before readiness; handle finalization cannot report them.
@@ -274,6 +245,7 @@ def lakeHelperSaveSpec
       let traceMetadata := toJson (BuildMetadata.ofBuild spec.depTrace Json.null {})
       pure <| .ok {
         moduleName := spec.moduleName
+        logFileName := spec.logFileName
         toLeanSaveOutputs := spec.toLeanSaveOutputs
         traceMetadata
       }

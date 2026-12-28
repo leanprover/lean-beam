@@ -32,6 +32,8 @@ def main (args : List String) : IO Unit := do
   unless outputs.compress == expected.compress do
     throw <| IO.userError s!"broker trace hashes differ from target Lake: {outputs.compress}"
   let prepared ← IO.ofExcept <| spec.getObjVal? "traceMetadata"
-  unless (toJson metadata).compress == (prepared.setObjVal! "outputs" expected).compress do
-    throw <| IO.userError "broker trace changed prepared dependency metadata"
+  let expectedLog : Lake.Log := { entries := #[.warning "Src/Saved.lean:7:3: Check:\nline one\nline two"] }
+  let expectedMetadata := prepared.setObjVal! "outputs" expected |>.setObjVal! "log" (toJson expectedLog)
+  unless (toJson metadata).compress == expectedMetadata.compress do
+    throw <| IO.userError "broker trace differs from expected log, outputs or dependency metadata"
   IO.println "broker trace matches target Lake metadata and artifact hashes"

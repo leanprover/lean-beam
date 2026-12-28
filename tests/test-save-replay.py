@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
-"""Compare Lake replay before and after a Beam checkpoint of unchanged sources (#466)."""
+"""Compare Lake replay with batch builds after unchanged and edited checkpoints (#466)."""
 
 import argparse
 import os
@@ -12,11 +12,29 @@ import tempfile
 
 Case = runpy.run_path(str(Path(__file__).with_name("test-save-import-basis.py")))["Case"]
 REPO = Path(__file__).resolve().parents[1]
-MODULES = ("Repro.B", "Repro.W", "Repro.Q")
+NATIVE = ("B", "Mixed", "Runtime")
+MODULES = [f"Repro.{name}" for name in (*NATIVE, "W", "Q")]
+LAKEFILE = """name = "repro"
+defaultTargets = ["Repro"]
+
+[[require]]
+name = "dep"
+path = "dep"
+
+[[lean_lib]]
+name = "Repro"
+"""
 FILES = {
+    "dep/lakefile.toml": 'name = "dep"\n[[lean_lib]]\nname = "Leaf"\n',
+    "dep/Leaf.lean": "theorem leaf : True := sorry\n",
     "Repro.lean": "module\npublic import Repro.B\npublic import Repro.W\n",
     "Repro/A.lean": "module\nmeta import Lean\npublic def a : Nat := 1\n",
     "Repro/B.lean": "module\npublic import Repro.A\npublic def b : Nat := a + 1\n",
+    # The hidden path through A and the visible meta path meet at Lean. A real runtime
+    # dependency in the third case must still initialize Lean even alongside a meta import.
+    "Repro/Mixed.lean": "module\nmeta import Lean\nimport Repro.A\npublic def mixed := a\n",
+    "Repro/UsesLean.lean": "module\npublic import Lean\n",
+    "Repro/Runtime.lean": "module\nmeta import Lean\nimport Repro.UsesLean\npublic def r := 1\n",
     "Repro/W.lean": """module
 public theorem w (n : Nat) : n = n := sorry
 public def u (n m : Nat) : Nat := n
@@ -29,11 +47,22 @@ def countDecl : Linter where
     if stx.getKind == ``Lean.Parser.Command.declaration then
       logCodeQualityEntry { name := "countDecl", source := .module (← getMainModule), value := .scalar 1.0 }
 initialize addLinter countDecl
+
+elab "#checkpoint_messages" : command => do
+  let msg : Message := {
+    fileName := (← read).fileName, pos := ⟨1, 0⟩, severity := .warning, data := "already reported"
+  }
+  let log := (MessageLog.empty.add msg).markAllReported
+  let log := log.add {msg with isSilent := true, data := "silent"}
+  let log := log.add {msg with severity := .information, data := "visible child"}
+  let diagnostics ← Language.Snapshot.Diagnostics.ofMessageLog log
+  logSnapshotTask <| Language.SnapshotTask.finished none (.mk { diagnostics } #[])
 """,
     "Repro/Q.lean": """import Repro.Metric
 theorem succ_nonzero (n : Nat) : Nat.succ n ≠ 0 := by
   exact Nat.succ_ne_zero n
 #check succ_nonzero
+#checkpoint_messages
 """,
 }
 
@@ -45,42 +74,78 @@ def observe(case):
     wfail = case.lake_run("build", "--no-build", "--wfail", "Repro.W", check=False)
     lint = case.lake_run("lint", "--builtin-only", "Repro.W", check=False)
     quality = case.lake_run("lint", "--code-quality", "Repro.Q")
-    c = (case.root / ".lake/build/ir/Repro/B.c").read_text()
+    initializers = {}
+    for name in NATIVE:
+        source = (case.root / f".lake/build/ir/Repro/{name}.c").read_text()
+        initializers[name] = [line.strip() for line in source.splitlines()
+                              if line.strip().startswith(("lean_initialize(", "lean_initialize_runtime_module("))]
     return {
         "warnings": sorted(line for line in messages if line.startswith("warning:")),
         "info": [line for line in messages if line.startswith("info:")],
         "wfail": wfail.returncode,
         "lint": (lint.returncode, "unusedVariables" in lint.stdout + lint.stderr),
         "metric": quality.stdout.count('"countDecl"'),
-        "initializer": [line.strip() for line in c.splitlines() if line.strip().startswith("lean_initialize(")
-                        or line.strip().startswith("lean_initialize_runtime_module(")],
+        "initializers": initializers,
     }
 
 
-def check(case):
-    case.project(FILES, lakefile='name = "repro"\ndefaultTargets = ["Repro"]\n[[lean_lib]]\nname = "Repro"\n')
-    case.lake_run("build", *MODULES)
-    batch = observe(case)
-    assert len(batch["warnings"]) == 2 and any("sorry" in w for w in batch["warnings"]), batch
-    assert len(batch["info"]) == 1 and "succ_nonzero" in batch["info"][0], batch
-    assert batch["wfail"] == 1 and batch["lint"] == (1, True), batch
-    assert batch["metric"] == 1 and batch["initializer"] == ["lean_initialize_runtime_module();"], batch
-
-    with case.owner():
-        for module in MODULES:
-            case.ok("save", module.replace(".", "/") + ".lean")
-    saved = observe(case)
-
-    # Positive control in this disposable project only. Rebuilding restores the same evidence.
+def compare(case, saved):
+    # Positive control in this disposable project only. Rebuild the same sources from scratch.
     for module in MODULES:
         (case.root / ".lake/build/lib/lean" / (module.replace(".", "/") + ".trace")).unlink()
     case.lake_run("build", *MODULES)
     rebuilt = observe(case)
-    assert rebuilt == batch, (batch, rebuilt)
     differences = [f"{key}: batch {value!r}, saved {saved[key]!r}"
-                   for key, value in batch.items() if saved[key] != value]
+                   for key, value in rebuilt.items() if saved[key] != value]
     if differences:
         raise AssertionError("checkpoint changed Lake results after save\n" + "\n".join(differences))
+    return rebuilt
+
+
+def dependency_warnings(case):
+    replay = case.lake_run("build", "--no-build", "Leaf")
+    return [line for line in (replay.stdout + replay.stderr).splitlines() if line.startswith("warning:")]
+
+
+def check(case):
+    case.project(FILES, lakefile=LAKEFILE)
+    # Lake reports names relative to the owning package, even from the workspace root.
+    case.lake_run("build", "Leaf")
+    package_log = dependency_warnings(case)
+    assert len(package_log) == 1 and package_log[0].startswith("warning: Leaf.lean:"), package_log
+    case.lake_run("build", *MODULES)
+    batch = observe(case)
+    assert len(batch["warnings"]) == 2 and any("sorry" in w for w in batch["warnings"]), batch
+    assert len(batch["info"]) == 2 and "succ_nonzero" in batch["info"][0], batch
+    assert "visible child" in batch["info"][1], batch
+    assert batch["wfail"] == 1 and batch["lint"] == (1, True), batch
+    assert batch["metric"] == 1, batch
+    assert batch["initializers"] == {
+        "B": ["lean_initialize_runtime_module();"],
+        "Mixed": ["lean_initialize_runtime_module();"],
+        "Runtime": ["lean_initialize();"],
+    }, batch
+
+    with case.owner():
+        for module in MODULES:
+            case.ok("save", module.replace(".", "/") + ".lean")
+        case.ok("save", "dep/Leaf.lean")
+    assert dependency_warnings(case) == package_log
+    rebuilt = compare(case, observe(case))
+    assert rebuilt == batch, (batch, rebuilt)
+
+    # Replacing a checkpoint must drop the old warnings and info, and collect every
+    # command's metric exactly once even when the document is saved twice.
+    case.write({"Repro/W.lean": "module\npublic def u (n : Nat) : Nat := n\n",
+                "Repro/Q.lean": "import Repro.Metric\ndef first := 1\ndef second := 2\n#check second\n"})
+    with case.owner():
+        case.ok("close-save", "Repro/W.lean")
+        case.ok("save", "Repro/Q.lean")
+        case.ok("close-save", "Repro/Q.lean")
+    edited = compare(case, observe(case))
+    assert not edited["warnings"] and edited["wfail"] == 0 and edited["lint"] == (0, False), edited
+    assert len(edited["info"]) == 1 and "second" in edited["info"][0], edited
+    assert edited["metric"] == 2, edited
 
 
 def main():

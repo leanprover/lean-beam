@@ -6,14 +6,17 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Changed
 
-- Expand the supported Lean release window to 4.34–4.38. Validate stable `v4.36.0` and
-  `v4.37.0` in CI and pin `v4.38.0-rc1` as the repository default toolchain.
+- Support Lean 4.36–4.38. Retire 4.34 and 4.35 to use per-command code-quality tasks.
+  Validate stable `v4.36.0` and `v4.37.0` in CI and pin `v4.38.0-rc1` as the repository default toolchain.
 - Compact CLI/MCP profile spans with per-response thread numbers, optional nonempty tags,
   and timings rounded at both endpoints to tenths of a millisecond
   ([#432](https://github.com/leanprover/lean-beam/pull/432), @ejgallego).
 
 ### Fixed
 
+- Preserve warnings, information messages, text lints and code-quality metrics when saving
+  checkpoints. Exclude server-only imports from native runtime initialization
+  ([#466](https://github.com/leanprover/lean-beam/issues/466)).
 - Retain significant speculative profiling spans across the visited trace forest instead of
   filling the response from its first subtree. Shallow-first traversal and duration-ranked
   ancestor closure preserve later costly work within bounded traversal and output budgets

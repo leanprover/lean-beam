@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(prefix="beam installation lookup-") as temporar
 
     for alias, target in [("fixture-alias", "sdk-0"), ("fixture-second", "sdk-1"),
                           ("foreign-alias", "foreign"),
-                          ("leanprover--lean4---v4.34.1", "sdk-0")]:
+                          ("leanprover--lean4---v4.36.0", "sdk-0")]:
         link(alias, target)
     for name in ["ordinary-local", "stable", "beta", "nightly", "lean-toolchain"]:
         ordinary = tools / name
@@ -113,7 +113,7 @@ with tempfile.TemporaryDirectory(prefix="beam installation lookup-") as temporar
         run_lookup("external-availability", "restored")
         # The exact installed release remains present throughout every alias transition.
         run_lookup("shadowed-alias", "absent")
-        link("v4.34.1", "foreign")
+        link("v4.36.0", "foreign")
         run_lookup("shadowed-alias", "healthy")
         compiler = directory / "foreign/bin" / ("lean" + suffix)
         contents = compiler.read_bytes()
@@ -133,7 +133,7 @@ with tempfile.TemporaryDirectory(prefix="beam installation lookup-") as temporar
             compiler.chmod(0o755)
         (directory / "foreign").rename(directory / "foreign-moved")
         run_lookup("shadowed-alias", "dangling")
-        alias = tools / "v4.34.1"
+        alias = tools / "v4.36.0"
         if os.name == "nt":
             alias.rmdir()
         else:
@@ -174,6 +174,6 @@ with tempfile.TemporaryDirectory(prefix="beam installation lookup-") as temporar
     arguments = (checkout / "remedy-arguments").read_bytes().split(b"\0")
     assert arguments.pop() == b"", arguments
     assert [argument.decode("utf-8") for argument in arguments] == [
-        remedy["installRoot"], "--toolchain", "leanprover/lean4:v4.35.0",
+        remedy["installRoot"], "--toolchain", "leanprover/lean4:v4.37.0",
         "--custom-toolchain", "retained'alias", "--custom-toolchain", "requested'alias"]
     assert not calls.exists(), "rendering a remedy invoked a candidate compiler"

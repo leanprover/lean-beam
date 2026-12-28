@@ -642,6 +642,7 @@ private def checkLakeHelperOutputCodec : IO Unit := do
     let fields := required ++ if includeOptional then optional else []
     let wire := Json.mkObj <| fields.map (fun field => (field, toJson (path field))) ++ [
       ("traceMetadata", Json.mkObj [("depHash", toJson ("retained" : String))]),
+      ("logFileName", toJson ("Src/Saved.lean" : String)),
       ("moduleName", toJson ("Saved" : String))
     ]
     let decoded ← IO.ofExcept <| fromJson? (α := LeanSaveSpec) wire
