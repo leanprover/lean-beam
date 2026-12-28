@@ -37,6 +37,14 @@ Or add the marketplace and install in two steps:
 /plugin install lean-beam@lean-beam
 ```
 
+If you installed the `0.2.0` preview, update the marketplace and the plugin, then restart Claude Code
+to load the new skill. The plugin version is independent of the Beam executable version.
+
+```bash
+claude plugin marketplace update lean-beam
+claude plugin update lean-beam@lean-beam
+```
+
 ### Codex
 
 ```bash

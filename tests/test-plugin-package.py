@@ -61,6 +61,18 @@ def has_tracked_entry(tracked, prefix):
     return prefix in tracked or any(path.startswith(prefix + "/") for path in tracked)
 
 
+def beam_server(client, config):
+    servers = config.get("mcpServers")
+    assert isinstance(servers, dict) and set(servers) == {"lean-beam"}, (
+        f"{client} must register exactly one MCP server named lean-beam", servers
+    )
+    server = servers["lean-beam"]
+    assert isinstance(server, dict) and server.get("command") == "lean-beam-mcp", (client, server)
+    assert "cwd" not in server, (client, server)
+    assert not server.get("args"), (client, server)
+    return server
+
+
 def main():
     runtime_version = project_version()
     runtime_semver = parse_semver(runtime_version)
@@ -94,27 +106,18 @@ def main():
     assert len(versions) == 1, f"plugin manifests disagree on version: {versions}"
     plugin_version = next(iter(versions))
 
-    codex_server = codex["mcpServers"]["lean-beam"]
+    codex_server = beam_server("codex", codex)
     assert codex.get("skills") == "./skills/", codex
-    assert codex_server["command"] == "lean-beam-mcp", codex
-    assert "cwd" not in codex_server, codex
-    assert not codex_server.get("args"), codex
     assert codex_server.get("env_vars") == ["ELAN_TOOLCHAIN", "ELAN_HOME"], codex
     assert codex_server.get("supports_parallel_tool_calls") is True, codex
 
-    claude_server = claude["mcpServers"]["lean-beam"]
+    claude_server = beam_server("claude", claude)
     assert claude_server.get("type") == "stdio", claude
-    assert claude_server["command"] == "lean-beam-mcp", claude
-    assert "cwd" not in claude_server, claude
-    assert not claude_server.get("args"), claude
     assert "supports_parallel_tool_calls" not in claude_server, claude
 
-    agy_server = agy_mcp["mcpServers"]["lean-beam"]
+    agy_server = beam_server("agy", agy_mcp)
     assert agy.get("displayName") == "Lean Beam", agy
     assert agy.get("suggestedPrompts"), agy
-    assert agy_server["command"] == "lean-beam-mcp", agy_mcp
-    assert "cwd" not in agy_server, agy_mcp
-    assert not agy_server.get("args"), agy_mcp
     assert "supports_parallel_tool_calls" not in agy_server, agy_mcp
 
     # Keep the tracked repository root and plugin directory clean without failing on untracked

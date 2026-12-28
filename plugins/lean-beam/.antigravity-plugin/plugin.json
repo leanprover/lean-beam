@@ -1,7 +1,7 @@
 {
   "name": "lean-beam",
   "displayName": "Lean Beam",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Check Lean proofs and inspect live proof states through Beam.",
   "suggestedPrompts": [
     "List remaining goals and sorrys in this Lean file with Beam.",

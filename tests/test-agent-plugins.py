@@ -237,6 +237,39 @@ def assert_no_repo_baggage(installed_dir):
         assert not (installed_dir / forbidden).exists(), f"unexpected file copied into plugin: {installed_dir / forbidden}"
 
 
+def install_and_upgrade_claude(client, home, env, repo_pkg):
+    """Check that an update replaces the cached preview skill in a disposable marketplace."""
+    plugin = repo_pkg / "plugins" / "lean-beam"
+    manifest = plugin / ".claude-plugin" / "plugin.json"
+    skill = plugin / "skills" / "lean-beam" / "SKILL.md"
+    current_manifest, current_skill = manifest.read_bytes(), skill.read_bytes()
+    current = json.loads(current_manifest)
+    name = "lean-beam@lean-beam"
+
+    def installed_path(version):
+        installed = json.loads(run(client, ["plugin", "list", "--json"], home, env))
+        matches = [p for p in installed if p["id"] == name]
+        assert len(matches) == 1 and matches[0]["version"] == version, matches
+        return Path(matches[0]["installPath"])
+
+    # Use a distinct preview skill without depending on an old Git checkout.
+    preview = current_skill + b"\nPreview skill marker.\n"
+    try:
+        manifest.write_text(json.dumps({**current, "version": "0.2.0"}), encoding="utf-8")
+        skill.write_bytes(preview)
+        run(client, ["plugin", "marketplace", "add", str(repo_pkg)], home, env)
+        run(client, ["plugin", "install", name], home, env)
+        cached = installed_path("0.2.0")
+        assert (cached / "skills" / "lean-beam" / "SKILL.md").read_bytes() == preview
+    finally:
+        manifest.write_bytes(current_manifest)
+        skill.write_bytes(current_skill)
+
+    run(client, ["plugin", "marketplace", "update", "lean-beam"], home, env)
+    run(client, ["plugin", "update", name], home, env)
+    return installed_path(current["version"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--clients", nargs="+", choices=["codex", "claude", "agy"],
@@ -320,14 +353,11 @@ for line in sys.stdin:
                 if "icon" in claude_manifest:
                     validate_args.insert(2, "--strict")
                 run(client, validate_args, home, env)
-                run(client, ["plugin", "marketplace", "add", str(repo_pkg)], home, env)
-                run(client, ["plugin", "install", "lean-beam@lean-beam"], home, env)
+                installed_dir = install_and_upgrade_claude(client, home, env, repo_pkg)
                 details = run(client, ["plugin", "details", "lean-beam"], home, env)
                 assert "Skills (1)" in details and "MCP servers (1)" in details, details
-                cached_roots = list((home / ".claude" / "plugins" / "cache").glob("lean-beam/lean-beam/*"))
-                assert len(cached_roots) == 1, cached_roots
-                assert_no_repo_baggage(cached_roots[0])
-                assert_skill_tree_matches(expected_skill_dir, cached_roots[0] / "skills" / "lean-beam")
+                assert_no_repo_baggage(installed_dir)
+                assert_skill_tree_matches(expected_skill_dir, installed_dir / "skills" / "lean-beam")
                 for project in projects:
                     status = run(client, ["mcp", "list"], project, env)
                     assert "plugin:lean-beam:lean-beam" in status and "Connected" in status, status

@@ -795,6 +795,10 @@ Or add the marketplace and install in two steps:
 /plugin install lean-beam@lean-beam
 ```
 
+For an existing Claude Code preview install, follow the
+[plugin upgrade steps](../plugins/lean-beam/README.md#claude-code) and restart Claude Code.
+The plugin can update its cached skill independently of the installed Beam runtime.
+
 In Antigravity (`agy`):
 
 ```bash

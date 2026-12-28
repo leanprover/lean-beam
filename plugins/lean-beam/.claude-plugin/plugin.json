@@ -1,6 +1,6 @@
 {
   "name": "lean-beam",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Check Lean proofs and inspect live proof states through Beam.",
   "author": {
     "name": "Lean FRO",

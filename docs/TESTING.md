@@ -44,7 +44,8 @@ those third-party client executables (and Antigravity's `session/new` check requ
 access in the host environment).
 
 The CI check `python3 tests/test-plugin-package.py` verifies `plugins/lean-beam/` manifest
-consistency, marketplace paths, unset `cwd`, Codex `env_vars` (`ELAN_TOOLCHAIN`, `ELAN_HOME`),
+consistency, exactly one `lean-beam` server per client, marketplace paths, unset `cwd`,
+Codex `env_vars` (`ELAN_TOOLCHAIN`, `ELAN_HOME`),
 tracked-tree cleanliness (`git ls-files`, ignoring untracked local tool files such as `.mcp.json`),
 icon constraints when present, and byte-identical mirroring of `skills/lean-beam/`. All three client
 manifests share one semver `version` (`>= Beam.Version.projectVersion`); bump the shared plugin
@@ -54,6 +55,9 @@ between Beam runtime releases so cached Claude Code installs pick up the update.
 The opt-in test copies the files listed by `git ls-files` into a temporary package. It installs
 that package in private client homes and marks only its two empty test projects as trusted in
 the temporary Claude Code home so `claude mcp list` can start the plugin server.
+For Claude Code it first installs a `0.2.0` preview with a distinct skill, then updates the
+marketplace and plugin. It checks the active installation's version and cached skill bytes,
+so a successful update command that leaves the old skill in place fails the test.
 
 It checks the Claude and Antigravity manifests, compares installed skills byte for byte, and
 checks that the package excludes project files such as `AGENTS.md`, `CLAUDE.md`, and
