@@ -146,7 +146,7 @@ with tempfile.TemporaryDirectory(prefix="beam installation lookup-") as temporar
             unreadable.parent.chmod(0o700)
     assert not calls.exists(), "lookup invoked a candidate compiler before rejecting it"
 
-    # Execute only a fake source installer: verify the emitted POSIX quoting and complete target set.
+    # Execute only a fake source installer: verify quoting and addition of exactly one target.
     recipe = subprocess.run(
         [ROOT / ".lake/build/bin" / ("beam-installation-lookup-test" + suffix), directory, "remedy"],
         env=environment, check=True, capture_output=True, text=True, timeout=30)
@@ -168,12 +168,14 @@ with tempfile.TemporaryDirectory(prefix="beam installation lookup-") as temporar
         bash = next((parent / "bin/bash.exe" for parent in Path(git).resolve().parents
                      if (parent / "bin/bash.exe").is_file()), None)
     assert bash, "remedy qualification requires POSIX Bash"
-    executed = subprocess.run([bash, "-c", remedy["command"]], cwd=checkout,
-                              env=environment, capture_output=True, text=True, timeout=15)
-    assert executed.returncode == 0, (executed.args, executed.stdout, executed.stderr)
-    arguments = (checkout / "remedy-arguments").read_bytes().split(b"\0")
-    assert arguments.pop() == b"", arguments
-    assert [argument.decode("utf-8") for argument in arguments] == [
-        remedy["installRoot"], "--toolchain", "leanprover/lean4:v4.37.0",
-        "--custom-toolchain", "retained'alias", "--custom-toolchain", "requested'alias"]
+    for kind, flag, name in [
+        ("custom", "--add-custom-toolchain", "requested'alias"),
+        ("official", "--add-toolchain", "leanprover/lean4:v4.37.1"),
+    ]:
+        executed = subprocess.run([bash, "-c", remedy[kind]], cwd=checkout,
+                                  env=environment, capture_output=True, text=True, timeout=15)
+        assert executed.returncode == 0, (executed.args, executed.stdout, executed.stderr)
+        arguments = (checkout / "remedy-arguments").read_bytes().split(b"\0")
+        assert arguments.pop() == b"", arguments
+        assert [argument.decode("utf-8") for argument in arguments] == [remedy["installRoot"], flag, name]
     assert not calls.exists(), "rendering a remedy invoked a candidate compiler"

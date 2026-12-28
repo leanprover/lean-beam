@@ -280,8 +280,9 @@ Earlier Beam versions kept a construction cache under `BEAM_INSTALL_ROOT/state/i
 Current installers neither read nor remove it. To reclaim that space, stop any running installer
 and delete that directory yourself.
 
-Normal execution can use only those constructed targets. If a project's target is unavailable,
-rerun the installer with that target and every other target you want to retain. Beam does not build
+Normal execution can use only those constructed targets. To add a missing project target,
+use `--add-toolchain` or `--add-custom-toolchain` as shown above. If a running client still uses
+an older installation, check the active target set before reinstalling. Beam does not build
 missing runtimes in projects, search other providers, or download a target during admission.
 
 If you are unsure which runtime bundle is active or why a toolchain is rejected, use:

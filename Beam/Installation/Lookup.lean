@@ -49,50 +49,53 @@ private def quoteArgument (text : String) : String :=
   "'" ++ text.replace "'" "'\\''" ++ "'"
 
 /-- Only suggest commands the existing source installer accepts; never execute a candidate. -/
-private def installerTargetArguments (toolchain : String) : Except String (List String) := do
-  if toolchain.isEmpty || toolchain.toList.any (fun c => c.isWhitespace || c.toNat < 32) then
-    throw "the installer requires a nonempty Elan toolchain name without whitespace"
+private def additiveFlag (toolchain : String) : Except String String := do
   if (System.FilePath.mk toolchain).isAbsolute ||
       ["./", "../", ".\\", "..\\"].any (fun start => toolchain.startsWith start) then
     throw "a filesystem selector must be registered under an Elan link name before installation"
   if Beam.Installation.ToolchainPolicy.releaseToolchainSupported toolchain then
-    return ["--toolchain", toolchain]
+    return "--add-toolchain"
   if toolchain.startsWith "leanprover/lean4:" then
     throw <| s!"this Beam revision does not support official target '{toolchain}' for installation. " ++
       "Use a Beam revision that supports the project's existing Lean toolchain; " ++
       "leave the project's lean-toolchain and dependency pins unchanged"
-  return ["--custom-toolchain", toolchain]
+  -- Match valid_custom_toolchain_name in scripts/install-beam.sh.
+  if ["", ".", ".."].contains toolchain || toolchain.startsWith "-" ||
+      toolchain.toList.any (fun c => c.isWhitespace || c.toNat < 32 || c.toNat == 127 ||
+        c == ',' || c == '\\') then
+    throw "the installer requires a valid custom Elan toolchain name"
+  return "--add-custom-toolchain"
 
 def UnavailableTarget.remedy (target : UnavailableTarget) : TargetRemedy := Id.run do
-  if let some requested := target.selected.installerToolchain? then
-    if let .error detail := installerTargetArguments requested then return .manual detail
+  let request? ← match target.selected.installerToolchain? with
+    | none => pure none
+    | some name =>
+      match additiveFlag name with
+      | .error detail => return .manual detail
+      | .ok flag => pure (some (flag, name))
   if let .bundled := target.installContext then
     return .manual <| "bundled Beam serves only its containing Lean installation; use Beam bundled " ++
       "with the selected SDK, or construct a separate standalone Beam installation for that target"
   if let .unconfirmed installRoot := target.installContext then
     return .manual <| s!"this bound generation could not be confirmed as current for {installRoot}; " ++
-      "inspect the current installation before choosing the complete target set to retain. " ++
+      "inspect the current installation and reconnect if it already includes the target. " ++
       "No reinstall command was generated from this older or unconfirmed selection"
   let .current installRoot := target.installContext
     | return .manual <| "this installation has no recognized standalone installer location; " ++
         "use a Beam source checkout to construct an installation containing the selected target and all retained targets"
-  let some requested := target.selected.installerToolchain?
-    | return .manual <| "the source installer accepts Elan toolchain names, not project-local SDK paths; " ++
-        "link this SDK with `elan toolchain link NAME SDK_ROOT`, then install it with --custom-toolchain NAME " ++
-        "alongside every retained target"
-  let mut names := target.retainedTargets.toList
-  unless names.contains requested do names := names ++ [requested]
-  let mut arguments := []
-  for name in names do
-    match installerTargetArguments name with
-    | .error detail => return .manual <| detail ++ "; no installer command was generated that would drop retained targets"
-    | .ok flags => arguments := arguments ++ flags
+  let some (flag, requested) := request?
+    | return .manual <| "the source installer accepts Elan toolchain names, not project-local SDK paths. " ++
+        "Link this SDK with `elan toolchain link NAME SDK_ROOT`, then use --add-custom-toolchain NAME"
+  if target.retainedTargets.contains requested then
+    return .manual <| "this target name is already installed for a different compiler path. " ++
+      "Check the SDK or Elan link before replacing the target set"
+  for name in target.retainedTargets do
+    if let .error detail := additiveFlag name then return .manual detail
   let command := "BEAM_INSTALL_ROOT=" ++ quoteArgument installRoot.toString ++
-    " ./scripts/install-beam.sh " ++ String.intercalate " " (arguments.map quoteArgument)
+    " ./scripts/install-beam.sh " ++ flag ++ " " ++ quoteArgument requested
   let revision := target.sourceCommit?.map (fun commit => s!" at revision {commit}") |>.getD ""
   return .install command <| s!"From a Beam source checkout{revision}, run this POSIX-shell command. " ++
-    "It includes the inspected generation's targets. Before running it, confirm that the current target set " ++
-    "still matches this snapshot; the installer replaces the complete selection and will show its write plan. " ++
+    "The installer checks and keeps the active targets. Review its plan before confirming. " ++
     "Restart Beam clients to use the newly installed target set."
 
 /-- Render the explanation without embedding the separately typed remedy command. -/

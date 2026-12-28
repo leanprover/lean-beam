@@ -89,22 +89,20 @@ If a locally selected compiler is missing from the Beam target set, the CLI erro
 `lean-toolchain` file, its interpreted selector, the resolved compiler, and the bound installation.
 Its JSON data includes `selector_path`, `selector_text`, `lean_command`, `installation_root`, and
 `retained_targets`. That list describes the inspected generation, including when a process is
-still bound to an older generation. A reinstall recipe is offered only when the inspected
-generation can also be confirmed as `current`. Its `remedy_command` names the install root and
-includes that generation's targets alongside the requested one.
+still bound to an older generation. For a confirmed `current` standalone installation, Beam can
+offer a `remedy_command` that sets `BEAM_INSTALL_ROOT` and adds just the missing target with
+`--add-toolchain` or `--add-custom-toolchain`.
 
-The recipe is a snapshot, not an atomic update. Before running it, confirm that the current target
-set still matches the inspected list: the installer replaces the complete selection. Run it from
-a Beam source checkout at the revision given in the message, when available. The command uses
-POSIX shell syntax and retains the installer's normal confirmation and qualification steps.
-Restart clients after installing. If `current` has changed or cannot be confirmed, inspect the
-current installation before choosing a target set; Beam supplies manual guidance instead of a
-recipe based on an older selection.
+Run the command in a POSIX shell from a Beam source checkout at the indicated revision when
+available. The installer reads the active target set at setup time, verifies the retained SDKs
+and shows the plan for confirmation. It refuses to drop a target it cannot retain. Restart
+clients after installation. If the running process uses an older or unconfirmed generation,
+check whether the active installation already includes the target before reinstalling.
 
-Bundled SDKs, direct filesystem selectors, unsupported official releases, and unrecognized
-installation layouts receive manual guidance instead of an invented installer command. A raw SDK
-path can first be registered under an explicit Elan link name for `--custom-toolchain`. Runtime
-admission remains local and exact; displaying a remedy never executes it or changes selection.
+Beam gives manual guidance for bundled SDKs, unsupported releases, unknown installation layouts,
+invalid target names and names already recorded for a different compiler path. For a direct
+filesystem selector, first register the SDK under an Elan link name and use
+`--add-custom-toolchain`. Displaying a remedy never executes it or changes the project selector.
 
 ## Layout qualification
 

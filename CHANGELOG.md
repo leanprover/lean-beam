@@ -14,6 +14,8 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Fixed
 
+- When standalone Beam lacks a project target, the suggested installer command adds it to
+  the active targets. A command saved earlier can no longer drop targets added since then.
 - Preserve warnings, information messages, text lints and code-quality metrics when saving
   checkpoints. Exclude server-only imports from native runtime initialization
   ([#466](https://github.com/leanprover/lean-beam/issues/466)). Save affected files again or
