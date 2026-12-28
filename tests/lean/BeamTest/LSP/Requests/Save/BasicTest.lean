@@ -516,14 +516,15 @@ def checkMultilineReadinessDiagnostic : ScenarioM Unit := do
   closeDoc doc
 
 def checkProducerEdgeCases : ScenarioM Unit := do
-  -- 1. Mixed reported error + unreported warning in one snapshot must publish ONLY the warning
-  --    (MessageLog.toArray returns only unreported).
+  -- 1. Only the visible warning should reach readiness and the saved replay log.
   let mixedDoc ← openDoc "tests/scenario/docs/ReportedOnlyError.lean"
   changeDoc mixedDoc {
     line := 14
     character := 0
     insert :=
-      "  let warn : Message := { fileName := ctx.fileName, severity := .warning, pos := ctx.fileMap.toPosition (ref.getPos?.getD 0), data := \"unreported sibling warning\" }\n  let msgLog := msgLog.add warn\n"
+      "  let warn := { msg with severity := .warning, data := \"unreported sibling warning\" }\n" ++
+      "  let msgLog := msgLog.add { warn with isSilent := true, data := \"silent sibling\" }\n" ++
+      "  let msgLog := msgLog.add warn\n"
   }
   syncDoc mixedDoc
   let mixed : Beam.LSP.Save.SaveReadinessResult ← awaitResponseAs (← sendSaveReadiness mixedDoc)
@@ -534,6 +535,15 @@ def checkProducerEdgeCases : ScenarioM Unit := do
       mixed.diagnostics[0]!.message.contains "unreported sibling warning" do
     throw <| IO.userError s!"mixed reported/unreported snapshot failed: {(toJson mixed).compress}"
   requireDifferentialParity "mixed reported/unreported snapshot" mixed
+  let outDir ← mkTmpDir "beam-save-messages"
+  let saved ← awaitSavedArtifacts (← sendSaveArtifacts mixedDoc {
+    oleanFile := (outDir / "Mixed.olean").toString
+    ileanFile := (outDir / "Mixed.ilean").toString
+    cFile := (outDir / "Mixed.c").toString
+  })
+  unless saved.messages.map (fun m => (m.severity, m.data)) ==
+      #[(.warning, "unreported sibling warning")] do
+    throw <| IO.userError s!"unexpected replay messages: {(toJson saved.messages).compress}"
   closeDoc mixedDoc
 
   -- 2. Same-range distinct errors both survive with saveBlocking = true.

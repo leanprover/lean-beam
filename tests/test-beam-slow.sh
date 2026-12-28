@@ -105,6 +105,11 @@ run_step "save import basis" env \
   ELAN_HOME="$host_elan_home" \
   python3 tests/lib/process_watchdog.py --timeout 900 -- python3 tests/test-save-import-basis.py
 
+run_step "checkpoint diagnostics and initialization" env \
+  HOME="$tmp_env_root/home" CODEX_HOME="$tmp_env_root/codex" CLAUDE_HOME="$tmp_env_root/claude" \
+  ELAN_HOME="$host_elan_home" \
+  python3 tests/lib/process_watchdog.py --timeout 900 -- python3 tests/test-save-replay.py
+
 run_step "recovery plans" env \
   HOME="$tmp_env_root/home" CODEX_HOME="$tmp_env_root/codex" CLAUDE_HOME="$tmp_env_root/claude" \
   ELAN_HOME="$host_elan_home" \

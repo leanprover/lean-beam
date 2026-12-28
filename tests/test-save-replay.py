@@ -4,6 +4,7 @@
 """Compare Lake replay with batch builds after unchanged and edited checkpoints (#466)."""
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -13,10 +14,11 @@ import tempfile
 
 Case = runpy.run_path(str(Path(__file__).with_name("test-save-import-basis.py")))["Case"]
 REPO = Path(__file__).resolve().parents[1]
-RUNTIME_ONLY = ("B", "Mixed", "MetaAllHidden", "HiddenMetaAll", "PrivateMetaAll")
-FULL_LEAN = ("Runtime", "AllPrivate", "DirectAll")
+RUNTIME_ONLY = ("B", "Mixed", "MetaAllHidden", "HiddenMetaAll", "PrivateMetaAll", "MetaPrivate")
+FULL_LEAN = ("Runtime", "AllPrivate", "DirectAll", "Revisit", "Plain")
 NATIVE = RUNTIME_ONLY + FULL_LEAN
-MODULES = [f"Repro.{name}" for name in (*NATIVE, "W", "Q")]
+METRIC_MODULES = ("Repro.Q", "Repro.ModuleQ")
+MODULES = [f"Repro.{name}" for name in NATIVE] + ["Repro.W", *METRIC_MODULES]
 LAKEFILE = """name = "repro"
 defaultTargets = ["Repro"]
 
@@ -26,6 +28,18 @@ path = "dep"
 
 [[lean_lib]]
 name = "Repro"
+
+[[lean_exe]]
+name = "runB"
+root = "RunB"
+
+[[lean_exe]]
+name = "runRuntime"
+root = "RunRuntime"
+"""
+Q_PREFIX = """import Repro.Metric
+theorem succ_nonzero (n : Nat) : Nat.succ n ≠ 0 := by
+  exact Nat.succ_ne_zero n
 """
 FILES = {
     "dep/lakefile.toml": 'name = "dep"\n[[lean_lib]]\nname = "Leaf"\n',
@@ -42,16 +56,23 @@ FILES = {
     "Repro/HiddenMetaAll.lean": "module\nimport Repro.A\nmeta import all Repro.UsesLean\npublic def n := 1\n",
     "Repro/Private.lean": "module\nimport Lean\n",
     "Repro/PrivateMetaAll.lean": "module\nmeta import all Repro.Private\nimport Repro.A\npublic def p := 1\n",
+    "Repro/MetaPrivate.lean": "module\nmeta import Repro.Private\npublic def h := 1\n",
     # Positive controls. Direct meta import all loads Lean itself in both phases.
     "Repro/DirectAll.lean": "module\nmeta import all Lean\npublic def d := 1\n",
     "Repro/AllPrivate.lean": "module\nimport all Repro.Private\nimport Repro.A\npublic def t := 1\n",
-    "Repro/Runtime.lean": "module\nmeta import Lean\nimport Repro.UsesLean\npublic def r := 1\n",
+    "Repro/Runtime.lean": "module\nmeta import Lean\nimport Repro.UsesLean\npublic def r := Lean.Name.toString `Repro.Runtime\n",
+    # On the second visit, propagate the incoming path, not the merged meta requirement.
+    "Repro/Revisit.lean": "module\nmeta import Repro.Private\nimport all Repro.Private\npublic def v := 1\n",
+    "Repro/Plain.lean": "import Lean\ndef plain := 1\n",
+    "RunB.lean": "module\nimport Repro.B\npublic def main : IO Unit := IO.println b\n",
+    "RunRuntime.lean": "module\nimport Repro.Runtime\npublic def main : IO Unit := IO.println r\n",
     "Repro/W.lean": """module
 public theorem w (n : Nat) : n = n := sorry
 public def u (n m : Nat) : Nat := n
 """,
     # A recorded metric without any lint warnings isolates the two persistent extensions.
-    "Repro/Metric.lean": """import Lean
+    "Repro/Metric.lean": """module
+public import Lean
 open Lean Lean.Linter Lean.Elab.Command
 def countDecl : Linter where
   run stx := do
@@ -69,10 +90,8 @@ elab "#checkpoint_messages" : command => do
   let diagnostics ← Language.Snapshot.Diagnostics.ofMessageLog log
   logSnapshotTask <| Language.SnapshotTask.finished none (.mk { diagnostics } #[])
 """,
-    "Repro/Q.lean": """import Repro.Metric
-theorem succ_nonzero (n : Nat) : Nat.succ n ≠ 0 := by
-  exact Nat.succ_ne_zero n
-#check succ_nonzero
+    "Repro/ModuleQ.lean": "module\nmeta import Repro.Metric\npublic def item := 1\n",
+    "Repro/Q.lean": Q_PREFIX + """#check succ_nonzero
 #checkpoint_messages
 """,
 }
@@ -90,8 +109,9 @@ def metric_entries(output):
     return entries
 
 
-COUNT_DECL = {"name": "countDecl", "source": {"module": {"name": "Repro.Q"}},
-              "value": {"scalar": {"value": 1}}}
+def count_decl(module):
+    return {"name": "countDecl", "source": {"module": {"name": module}},
+            "value": {"scalar": {"value": 1}}}
 
 
 def replay_log(case, module):
@@ -107,11 +127,17 @@ def observe(case):
     logs = {module: replay_log(case, module) for module in MODULES}
     wfail = case.lake_run("build", "--no-build", "--wfail", "Repro.W", check=False)
     lint = case.lake_run("lint", "--builtin-only", "Repro.W", check=False)
-    quality = case.lake_run("lint", "--code-quality", "Repro.Q")
+    metrics = {module: metric_entries(case.lake_run("lint", "--code-quality", module).stdout)
+               for module in METRIC_MODULES}
     initializers = {}
+    artifacts = {}
+    build = case.root / ".lake/build"
     for name in NATIVE:
-        source = (case.root / f".lake/build/ir/Repro/{name}.c").read_text()
-        initializers[name] = [line.strip() for line in source.splitlines()
+        source = (build / f"ir/Repro/{name}.c").read_bytes()
+        ilean = (build / f"lib/lean/Repro/{name}.ilean").read_bytes()
+        artifacts[f"{name}.c"] = hashlib.sha256(source).hexdigest()
+        artifacts[f"{name}.ilean"] = hashlib.sha256(ilean).hexdigest()
+        initializers[name] = [line.strip() for line in source.decode().splitlines()
                               if line.strip().startswith(("lean_initialize(", "lean_initialize_runtime_module("))]
     return {
         "logs": logs,
@@ -119,7 +145,8 @@ def observe(case):
         "info": [line for line in messages if line.startswith("info:")],
         "wfail": wfail.returncode,
         "lint": (lint.returncode, "unusedVariables" in lint.stdout + lint.stderr),
-        "metrics": metric_entries(quality.stdout),
+        "metrics": metrics,
+        "artifacts": artifacts,
         "initializers": initializers,
     }
 
@@ -154,7 +181,7 @@ def check(case):
     assert len(batch["info"]) == 2 and "succ_nonzero" in batch["info"][0], batch
     assert "visible child" in batch["info"][1], batch
     assert batch["wfail"] == 1 and batch["lint"] == (1, True), batch
-    assert batch["metrics"] == [COUNT_DECL], batch
+    assert batch["metrics"] == {m: [count_decl(m)] for m in METRIC_MODULES}, batch
     assert batch["logs"]["Repro.Q"][-1] == {
         "level": "info", "message": "Repro/Q.lean:1:0: visible child\ncontinued",
     }, batch
@@ -165,24 +192,33 @@ def check(case):
 
     with case.owner():
         for module in MODULES:
-            case.ok("save", module.replace(".", "/") + ".lean")
+            case.ok("close-save", module.replace(".", "/") + ".lean")
         case.ok("save", "dep/Leaf.lean")
     assert dependency_warnings(case) == package_log
-    rebuilt = compare(case, observe(case))
+    saved = observe(case)
+    # Link and run consumers of both kinds of saved C output before the batch rebuild.
+    for exe, expected in (("runB", "2"), ("runRuntime", "Repro.Runtime")):
+        result = case.lake_run("-q", "exe", exe)
+        assert result.stdout.strip() == expected, (exe, result.stdout, result.stderr)
+    rebuilt = compare(case, saved)
     assert rebuilt == batch, (batch, rebuilt)
 
     # Replacing a checkpoint must drop the old warnings and info, and collect every
     # command's metric exactly once even when the document is saved twice.
-    case.write({"Repro/W.lean": "module\npublic def u (n : Nat) : Nat := n\n",
-                "Repro/Q.lean": "import Repro.Metric\ndef first := 1\ndef second := 2\n#check second\n"})
     with case.owner():
+        case.ok("sync", "Repro/W.lean")
+        case.ok("sync", "Repro/Q.lean")
+        # Keep the first declaration so the worker can reuse its metric after the edit.
+        case.write({"Repro/W.lean": "module\npublic def u (n : Nat) : Nat := n\n",
+                    "Repro/Q.lean": Q_PREFIX + "def second := 2\n#check second\n"})
         case.ok("close-save", "Repro/W.lean")
+        case.ok("sync", "Repro/Q.lean")
         case.ok("save", "Repro/Q.lean")
         case.ok("close-save", "Repro/Q.lean")
     edited = compare(case, observe(case))
     assert not edited["warnings"] and edited["wfail"] == 0 and edited["lint"] == (0, False), edited
     assert len(edited["info"]) == 1 and "second" in edited["info"][0], edited
-    assert edited["metrics"] == [COUNT_DECL, COUNT_DECL], edited
+    assert edited["metrics"]["Repro.Q"] == [count_decl("Repro.Q")] * 2, edited
 
 
 def main():
