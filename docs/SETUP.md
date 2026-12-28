@@ -12,7 +12,7 @@ elan Windows distribution is deferred pending the libuv investigation and fixes.
 
 Start here to install Beam, connect your agent, and verify the connection. The later sections cover
 direct CLI use; [Maintenance and recovery](MAINTENANCE.md) covers an existing installation.
-For editing and checkpoint workflows, use the [agent workflow](../skills/lean-beam/SKILL.md).
+For editing and checkpoint workflows, use the [agent workflow](../skills/lean-beam/references/guide.md).
 Exact tool and checkpoint behavior lives in
 [MCP](MCP.md) and [Sync and diagnostics](SYNC_AND_DIAGNOSTICS.md).
 
@@ -102,23 +102,24 @@ in advance; loopback permission does not provide those downloads. See
 
 ## Use Beam Bundled With Lean
 
-This path requires a Lean distribution that includes Beam; an ordinary elan toolchain need not
-contain it. Replace `SELECTOR` below with the installed elan toolchain name:
+Use the executable inside the project's installed SDK. Replace `SELECTOR` with its elan
+toolchain name. On Linux and macOS, run these commands from the project root.
 
 ```bash
-cd /path/to/lean/project
-elan run SELECTOR lean-beam --version
-elan run SELECTOR lean-beam doctor
+SDK="$(elan run SELECTOR lean --print-prefix)"
+"$SDK/bin/lean-beam" --version
+"$SDK/bin/lean-beam" doctor
 ```
 
-Use the same `elan run SELECTOR` prefix for the commands in
-[Use Beam From A Lean Project](#use-beam-from-a-lean-project), including `serve` and `stop`.
-You can also invoke the toolchain's `bin/lean-beam` directly (`lean-beam.exe` on Windows).
-If the project has a `lean-toolchain` file, its selector must resolve to that same Lean installation.
-A different installation is rejected even if its Lean version is identical.
+If the SDK lacks the executable, [install standalone Beam](#install-beam-from-this-checkout)
+or choose a distribution that includes it. A bare command can find a different installation
+on PATH. On Windows, use the corresponding `.exe` paths.
 
-The bundled MCP server is `bin/lean-beam-mcp` (`lean-beam-mcp.exe` on Windows). Launch it directly
-or with `elan run SELECTOR lean-beam-mcp`, and follow [MCP Setup](#mcp-setup) to register it.
+Substitute the same absolute path for `lean-beam` in [project commands](#use-beam-from-a-lean-project),
+including `serve` and `stop`. If the project has a `lean-toolchain` file, it must resolve
+to that same SDK. A different installation is rejected even if its Lean version is identical.
+
+For MCP, [register](#mcp-setup) the absolute path to the SDK's `bin/lean-beam-mcp`.
 One bundled server serves projects using its containing Lean installation. To work with another
 toolchain, launch that toolchain's server.
 
@@ -422,7 +423,7 @@ bundled installation. See [toolchain changes](MAINTENANCE.md#changing-the-projec
 Suppose `MyPkg/A.lean` imports `MyPkg/B.lean`, and both belong to the current Lake workspace.
 After editing and saving `B.lean`, checkpoint it before refreshing an already-open `A.lean`.
 Use the same CLI installation, root, and session selection throughout. The commands below run
-from that project root; for bundled Beam, keep the `elan run SELECTOR` prefix.
+from that project root. For bundled Beam, keep using the SDK's absolute CLI path.
 
 Run each step separately and inspect its result before continuing. Stop if a step fails; do not
 append a build command to bypass a failed save or refresh.
@@ -705,21 +706,23 @@ lean-beam skill profiling    # print a single topic
 lean-beam skill --json       # CLI identity, default_topic, and topics, without the Markdown
 ```
 
-For bundled Beam, use `elan run SELECTOR lean-beam skill` with the same Lean toolchain selector
-as your other commands. Topics are exact names. Unknown topics and invalid arguments exit
-nonzero with a diagnostic on stderr. For MCP, call [`beam_skill`](MCP.md#public-tools) with
-`{}` on the connected server. A CLI on the same machine can belong to another installation.
+For [bundled Beam](#use-beam-bundled-with-lean), run `"$SDK/bin/lean-beam" skill`.
+Topics are exact names. Unknown topics and invalid arguments exit nonzero with a diagnostic
+on stderr. The JSON index requires a readable installation identity. Reading a page alone
+does not verify that a workspace can start.
+
+For MCP, call [`beam_skill`](MCP.md#public-tools) with `{}` on the connected server.
+A CLI on the same machine can belong to another installation.
 
 An agent can read the returned text immediately, even without a registered skill. Fetch it
 again after changing executables or reconnecting. To switch an existing MCP server to a new
 installation, restart the server and refresh the client's tool list.
 
 If MCP discovery returns `-32024`, the server is busy. Wait for capacity and retry discovery.
-If a successful `tools/list` omits `beam_skill`, call `beam_version` on that connection.
-For a CLI that rejects `skill` as an unknown command, use `lean-beam version` with the same
-selector. Look up `skills/lean-beam/SKILL.md` and its references in a trusted copy of the
-reported source commit. If you cannot verify the revision or find usable guidance there,
-stop and report the mismatch. Different builds can share a version number.
+If a successful `tools/list` omits `beam_skill`, check `beam_version` on that connection.
+If the CLI rejects `skill` as unknown, check `lean-beam version` on that executable.
+For older installations, follow [Setup and identity](../skills/lean-beam/references/troubleshooting.md#setup-and-identity).
+Different builds can share a version number.
 
 ## Install The Lean Skill Manually
 

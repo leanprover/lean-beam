@@ -16,6 +16,7 @@ on:
   pull_request:
     paths:
       - 'Beam/**'
+      - 'skills/lean-beam/references/**'
       - 'tests/**'
       - 'scripts/**'
       - 'Beam.lean'

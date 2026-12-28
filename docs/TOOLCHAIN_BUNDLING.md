@@ -216,7 +216,8 @@ installation is rejected even if its version label is the same; use that install
 without elan. Project configuration and structured Lake `leanOptions` still load through Lake,
 with compiler-revision agreement checked before loading a workspace in-process.
 
-Use `elan run SELECTOR lean-beam-mcp` to launch the MCP server with an explicit toolchain.
+Use the [selected SDK's absolute server path](SETUP.md#use-beam-bundled-with-lean) to launch
+the bundled MCP server.
 If launched through an elan proxy, the launch directory and elan overrides select the executable
 when the server starts.
 The running server remains bound to its containing Lean installation. Every Lean operation, including

@@ -49,21 +49,24 @@ For example, Codex documents its
 
 ## Setup And Identity
 
-Choose the diagnostic for the question; these identities are not interchangeable:
+- `lean-beam --version` identifies the CLI, `lean-beam-mcp --version` a new server, and
+  `beam_version` the connected server. Coordinate with any pending call's owner first.
+- `lean-beam doctor` checks installation, targets and sessions.
+  `lean-beam doctor clients CLIENT --verbose` checks static configuration. Confirm loaded tools,
+  policy and approvals in the client.
 
-- `lean-beam --version`: CLI installed runtime identity.
-- `lean-beam-mcp --version`: which wrapper, server binary, payload, manifest, and source commit a
-  newly launched MCP command resolves.
-- MCP `beam_version`: the running server's retained installation identity. Coordinate with the
-  owner of a pending call before sending diagnostic MCP calls; a second successful call does not
-  prove the first one settled.
-- `lean-beam doctor`: selected installation, toolchain support, target membership, and session state.
-- `lean-beam doctor clients CLIENT --verbose`: supported static client configuration checks.
-  This does not inspect the running client's approval UI, effective managed policy, or loaded tools.
+Missing `skill` or `beam_skill`? Check the SDK's `bin` directory. If Beam is absent,
+`elan run SELECTOR lean-beam` can find a standalone CLI on PATH.
+See [setup and toolchain selection](setup-and-recovery.md) for missing targets.
 
-Changing an installation's `current` link does not retarget a running server. A missing runtime
-target needs explicit installation, not repeated probes or borrowed components. Follow
-[setup and toolchain selection](setup-and-recovery.md) when configuration actually needs changing.
+Ask the operator to stop old owners and servers, confirm cleanup, then upgrade Beam and the
+skill. Remove obsolete PATH entries and duplicate registrations. Reconnect and verify identity
+before pruning unused standalone versions. See the current
+[upgrade guide](https://github.com/leanprover/lean-beam/blob/main/docs/MAINTENANCE.md#before-an-upgrade).
+
+For pinned builds, verify instructions against the source commit or stop and report the gap.
+Older guides may conflate sync and probes. Check diagnostics and readiness on sync, and
+`success` on probes.
 
 ## CLI Transport And Session Recovery
 

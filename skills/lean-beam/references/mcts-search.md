@@ -15,7 +15,8 @@ printf '%s\n' "$HANDLE_JSON" | lean-beam run-with-linear "Proofs.lean" - "exact 
 printf '%s\n' "$HANDLE_JSON" | lean-beam release "Proofs.lean" -
 ```
 
-Or use the shorter helper:
+Standalone CLI users can use the helper from that same installation. For bundled Beam, use
+the direct commands above. The helper selects its own adjacent CLI.
 
 ```bash
 lean-beam-search mint "Proofs.lean" <version-from-update> 42 6 "constructor"
@@ -99,7 +100,7 @@ playout_a2="$(printf '%s\n' "$playout_a1" | lean-beam run-with-linear "Proofs.le
 printf '%s\n' "$child_b" | lean-beam release "Proofs.lean" -
 ```
 
-The same sketch with the helper:
+The same sketch using the standalone helper follows.
 
 ```bash
 # with `lean-beam serve` running in another process

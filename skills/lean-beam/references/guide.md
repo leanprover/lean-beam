@@ -1,8 +1,10 @@
 # Lean Beam
 
-Use the same CLI invocation or connected MCP server that supplied this guide. For bundled CLI,
-prefix commands with `elan run SELECTOR`. MCP owns its sessions. Never run `serve` for MCP.
-Pass an explicit local workspace descriptor on workspace calls. Use only tools the server lists.
+Keep using the CLI executable or connected MCP server that supplied this guide.
+For bundled Beam, substitute the SDK's absolute `bin/lean-beam` path in every CLI example.
+MCP owns its sessions. Never start `serve` for MCP. Use only tools the server lists.
+Every workspace call needs an explicit descriptor. For example, call `lean_sync` with
+`{"workspace":{"root":"/absolute/project"},"path":"Foo.lean"}`.
 
 ## Session (CLI only)
 
@@ -24,18 +26,18 @@ Beam only reads saved `.lean` files and never edits them.
 2. Sync to get a document `version` and wait for diagnostics.
    ```bash
    lean-beam sync Foo.lean                        # add --diagnostics all for warnings/info
-   lean-beam run-at Foo.lean VERSION 10 2 "omega" # or --stdin / --text-file / --profile
+   lean-beam run-at Foo.lean VERSION 10 2 "omega" # or supply text via --stdin / --text-file
    lean-beam save MyPkg/Sub/Module.lean           # optional zero-build checkpoint (one module)
    ```
+   For optional timing, use `lean-beam run-at Foo.lean VERSION 10 2 --profile -- "omega"`.
    MCP defaults to errors and save blockers. Pass `diagnostics: "all"` for warnings/info/hints.
 3. Pass the latest `version` from `sync`, `update`, or `refresh`. Use `update` only to get a
    version without waiting for diagnostics. After a refresh, reopen, or restart, locate the
    goal again even if the version repeats. Across files, `save` the dependency, then `refresh`
    and `save` intermediate importers in dependency order before refreshing the target.
-4. Other commands when needed: `goals before|after`, `todo` (code actions require an explicit
-   range), `close-save`, `hover`, `signature-help`, `definition`, `references`, `document-symbols`,
-   `workspace-symbols`, handles (`run-at-handle`, `run-with`, `run-with-linear`, `release`,
-   `lean-beam-search`; handles are invalidated by same-document edits, close, or restart).
+4. Use `goals before|after`, `todo` (code actions require a range), or `close-save` as needed.
+   For navigation and speculative handles, see `workflow-details`. These require full MCP or CLI.
+   Same-document edits, close, and restarts invalidate handles.
 5. Do not call `stats`, `doctor`, or `open-files` during routine work; use only for failure triage.
 
 ## `run-at` Rules
@@ -70,9 +72,9 @@ Beam only reads saved `.lean` files and never edits them.
 
 ## On demand
 
-Use `lean-beam skill TOPIC` or call `beam_skill` with `{"topic":"TOPIC"}`. For sibling Markdown
-links, use the filename without `.md` as the topic. Read `troubleshooting` for stalled calls,
-`syncBarrierIncomplete`, or `saveTraceStale` before taking recovery steps.
+Use `lean-beam skill TOPIC` or call `beam_skill` with `{"topic":"TOPIC"}`. For sibling links,
+use the filename without `.md` or the anchor. Links to `main` describe current upstream docs.
+Read `troubleshooting` before recovering from stalls, `syncBarrierIncomplete`, or `saveTraceStale`.
 
 - `workflow-details`, `lean-run-at-semantics`, `commit-speculative`, `mcts-search`, `profiling`
 - `setup-and-recovery`, `anti-patterns`, `trust-and-validation`, `feedback`

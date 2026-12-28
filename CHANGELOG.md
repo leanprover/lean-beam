@@ -4,11 +4,6 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ## Unreleased
 
-### Added
-
-- Read workflow guidance from the selected CLI with `lean-beam skill` or from the connected
-  MCP server with `beam_skill`. The installed agent skill now directs agents to that guide.
-
 ### Changed
 
 - Expand the supported Lean release window to 4.34–4.38. Validate stable `v4.36.0` and
@@ -26,6 +21,8 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Added
 
+- Read workflow guidance from the selected CLI with `lean-beam skill` or from the connected
+  MCP server with `beam_skill`. The installed agent skill now directs agents to that guide.
 - Antigravity (`agy`) skill installation, MCP registration (`--agy`, `--agy-mcp`,
   `--agy-home`, `BEAM_AGY_HOME`), and `lean-beam doctor clients agy` inspection.
   Registration updates `mcp_config.json` atomically, preserves user settings, refuses

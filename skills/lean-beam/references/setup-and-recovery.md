@@ -6,11 +6,10 @@ read [troubleshooting](troubleshooting.md) instead. The `guide` topic covers eve
 
 ## Installation
 
-For Beam bundled with a Lean toolchain, use `elan run SELECTOR lean-beam` in place of every bare
-`lean-beam` command in this skill, or use that toolchain's absolute `bin/lean-beam` path. Check its
-identity and keep that choice for `serve`, attached requests, and `stop`; do not switch to a
-standalone command on `PATH`. The project must use the same Lean installation. The standalone
-`lean-beam-search` script is not included in the native bundle.
+For bundled Beam, run `elan run SELECTOR lean --print-prefix` for the project's installed SDK.
+Use its absolute `bin/lean-beam` path for `serve`, requests, and `stop`. If absent, report the
+missing executable. A bare command can select another installation on PATH. The SDK omits
+the standalone `lean-beam-search` helper.
 
 For a standalone installation, run from a matching Beam source checkout:
 
@@ -29,8 +28,8 @@ Beam targets. Without a compatible local SDK, the plan lists the checkout's pin 
 Use `--add-toolchain NAME` or `--add-custom-toolchain NAME` to extend the active set. Repeated
 `--toolchain NAME` and `--custom-toolchain NAME` flags select a complete replacement set.
 
-Restart active agent and MCP client sessions after installing. Changing the launcher's `current`
-link does not retarget a running process.
+After changing the executable, restart the MCP server and refresh the tool list. A newly
+installed skill may require a new agent session. Reading a returned guide needs no restart.
 
 Optional online references: the
 [setup guide](https://github.com/leanprover/lean-beam/blob/main/docs/SETUP.md) and

@@ -115,8 +115,8 @@ configuration. In a new agent session, confirm that the Lean skill is available.
 [Client configuration checks](docs/SETUP.md#inspect-client-configuration) can
 diagnose missing files but cannot prove that a running client loaded the skill.
 From the Lean project, use `lean-beam --version` and `lean-beam doctor` to
-inspect the selected installation and project setup. For bundled commands, use the same
-`elan run SELECTOR` prefix described in [bundled setup](docs/SETUP.md#use-beam-bundled-with-lean).
+inspect the selected installation and project setup. For bundled Beam, use the SDK's
+[absolute executable path](docs/SETUP.md#use-beam-bundled-with-lean) throughout.
 
 Read the workflow guide directly with `lean-beam skill` or call `beam_skill` with `{}` on your
 connected MCP server. Neither requires a project session. See [guide and topic selection](docs/SETUP.md#read-the-guide-from-beam).

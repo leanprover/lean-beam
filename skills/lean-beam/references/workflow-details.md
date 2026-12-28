@@ -62,7 +62,8 @@ lean-beam release "Foo.lean" --handle-file handle.json
 ```
 
 - Profiling (`--profile` / MCP `profile: true`): see [profiling.md](profiling.md).
-- Search helper: `lean-beam-search mint|branch|playout|release` wraps handle commands for shell loops.
+- Standalone CLI only — `lean-beam-search mint|branch|linear|playout|release` wraps handle commands.
+  For bundled Beam, use the SDK's CLI directly.
 - Read-only inspection & navigation: `goals before|after`, `hover`, `signature-help`, `definition`,
   `references` (waits for full elaboration like `sync`), `document-symbols`, and `workspace-symbols`
   (no document version).
