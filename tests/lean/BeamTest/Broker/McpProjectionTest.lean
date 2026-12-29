@@ -119,6 +119,16 @@ private def checkToolNames : IO Unit := do
   | .error _ =>
       pure ()
 
+private def checkDiscoveryBudget (toolset : Beam.Mcp.Toolset) (listLimit schemaLimit : Nat) :
+    IO Unit := do
+  let listBytes := (Beam.Mcp.toolsListResultFor toolset).compress.utf8ByteSize
+  let schemaBytes := (Beam.Mcp.toolDescriptorsFor toolset).foldl
+    (fun total tool => total + tool.inputSchema.compress.utf8ByteSize) 0
+  require s!"{toolset.key} MCP input schemas total {schemaBytes} bytes, over {schemaLimit}"
+    (schemaBytes ≤ schemaLimit)
+  require s!"{toolset.key} MCP tools/list JSON is {listBytes} bytes, over {listLimit}"
+    (listBytes ≤ listLimit)
+
 private def checkToolDescriptors : IO Unit := do
   requireSameOperationSurface "curated Lean operation surface"
     Beam.Lean.Operation.all
@@ -153,12 +163,8 @@ private def checkToolDescriptors : IO Unit := do
   let descriptionChars := Beam.Mcp.toolDescriptors.foldl (· + ·.description.length) 0
   require s!"MCP tool descriptions total {descriptionChars} characters, over their 3600 budget"
     (descriptionChars ≤ 3600)
-  let fullListBytes := (Beam.Mcp.toolsListResultFor .full).compress.utf8ByteSize
-  require s!"full MCP tools/list JSON is {fullListBytes} bytes, over its 23500-byte budget"
-    (fullListBytes ≤ 23500)
-  let coreListBytes := (Beam.Mcp.toolsListResultFor .core).compress.utf8ByteSize
-  require s!"core MCP tools/list JSON is {coreListBytes} bytes, over its 9800-byte budget"
-    (coreListBytes ≤ 9800)
+  checkDiscoveryBudget .full (listLimit := 21600) (schemaLimit := 16100)
+  checkDiscoveryBudget .core (listLimit := 9100) (schemaLimit := 6600)
   require "core toolset is a strict subset of the full toolset"
     (Beam.Mcp.Toolset.core.tools.size < Beam.Mcp.Toolset.full.tools.size &&
       Beam.Mcp.Toolset.core.tools.all Beam.Mcp.Toolset.full.contains)

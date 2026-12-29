@@ -793,8 +793,10 @@ For a focused run, use `lake build beam-installation-construction-test`, then
 source through the installed CLI and both MCP toolsets with an unavailable project SDK.
 `python3 tests/test-skill-budget.py` limits both the [agent skill](../plugins/lean-beam/skills/lean-beam/SKILL.md)
 and [embedded guide](workflow/guide.md) to 5,000 bytes each and other topics to 16,000 bytes each.
-`McpProjectionTest` enforces character and serialized `tools/list` JSON byte budgets for both the
-`full` and `core` MCP toolsets; both run in the fast suite.
+The fast suite runs `McpProjectionTest` to cap tool description characters across the full set.
+For each of `full` and `core`, it also limits the compact UTF-8 bytes of the `tools/list` result
+before protocol metadata and the sum of its `inputSchema` values. Repeated properties such as
+`workspace` count once per tool that advertises them.
 `python3 tests/test-mcp-application.py` runs discovery from independent frontend payloads copied
 from fresh and simulated cache-linked inputs. It retains the frontend's shared libraries but removes
 the installation manifest and target runtimes, and points `BEAM_HOME` at a missing directory.
