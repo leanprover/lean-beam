@@ -326,6 +326,7 @@ build-like CPU, memory, and time. Avoid overlapping this preparation with anothe
 resources are limited. Before an external build, establish completed session cleanup as described
 in the [local batch-build procedure](workflow/workflow-details.md#before-a-local-batch-build).
 Cancelling the client does not establish that dependency preparation has stopped.
+For expensive elaboration, see [Limit Lean Worker Memory](#limit-lean-worker-memory).
 
 Command positions use Lean/LSP coordinates: line and character are zero-based, and character counts
 UTF-16 code units. To probe a tactic replacement, select its first character after indentation
@@ -439,6 +440,33 @@ and session selection and confirm completed cleanup. Start the replacement owner
 installation containing the project's selected target; a toolchain change may require a different
 bundled installation. See [toolchain changes](MAINTENANCE.md#changing-the-project-toolchain).
 `lean-beam refresh` reopens a file within the current server and is not sufficient for this case.
+
+### Limit Lean Worker Memory
+
+A single expensive kernel evaluation can keep consuming memory after the client stops waiting.
+For a Lake project, you can pass Lean's `-M` memory limit through the root package's
+`moreGlobalServerArgs`. For example, to request 4096 MiB per process, add this at the top
+level of `lakefile.toml`, before any table headers.
+
+```toml
+moreGlobalServerArgs = ["-M4096"]
+```
+
+In a `lakefile.lean`, add `moreGlobalServerArgs := #["-M4096"]` to the existing
+`package … where` declaration. Preserve any other arguments and use only one `-M` setting.
+Restart the owning CLI session or MCP server after changing the configuration. Refreshing
+one document keeps the original server settings.
+
+Choose a value that leaves room for your project's imports and normal proofs. Beam adds
+no default limit. Lean checks the limit periodically in the server and each file worker
+separately. Several open files can exceed that amount in total. Other Lean clients using
+the same Lake configuration can also pick up the setting.
+
+A kernel memory error can arrive as a diagnostic even when `sync` succeeds. Check
+`readiness.save_ready`, reduce the expensive computation and sync again. The limit gives
+no deadline or hard ceiling on memory use. For a strict aggregate budget, use OS resource
+controls around the session, including its child processes. See
+[soft cancellation](STATUS.md#soft-cancellation).
 
 ### Work Across Files
 

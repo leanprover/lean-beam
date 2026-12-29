@@ -227,6 +227,18 @@ Additional Beam lanes:
 - [tests/test-beam-toolchain-compat.sh](../tests/test-beam-toolchain-compat.sh) `<toolchain>`: exact
   validated or release-line-compatible bundle qualification, admission diagnostics, module save/replay
   (including the required `.ir.sig` companion), and stale-import diagnostic wording compatibility
+- [tests/test-worker-memory.py](../tests/test-worker-memory.py) checks that the worker
+  observes the Lake project's `-M` setting in the toolchain compatibility suite. To exercise
+  the kernel limit locally, use the directory containing the standalone installation's
+  `manifest.json` and an exact toolchain from that manifest.
+
+  ```bash
+  python3 tests/test-worker-memory.py --installation PATH --toolchain TOOLCHAIN --exercise-limit
+  ```
+
+  The same finite proof should succeed at 4096 MiB and produce a memory diagnostic at 768 MiB. The test
+  checks a sibling file and recovery after editing the proof. These thresholds were measured
+  on Linux x86_64. Memory use varies across SDKs and machines, so CI checks forwarding only.
 - [tests/test-save-replay.py](../tests/test-save-replay.py) compares `save` and `close-save`
   with a batch build. It requires replay without rebuilding and checks complete message logs,
   `--wfail`, text lints and code-quality metrics in both ordinary and `module` files.
