@@ -218,6 +218,15 @@ Additional Beam lanes:
 - [tests/test-beam-toolchain-compat.sh](../tests/test-beam-toolchain-compat.sh) `<toolchain>`: exact
   validated or release-line-compatible bundle qualification, admission diagnostics, module save/replay
   (including the required `.ir.sig` companion), and stale-import diagnostic wording compatibility
+- [tests/test-save-replay.py](../tests/test-save-replay.py) compares `save` and `close-save`
+  with a batch build. It requires replay without rebuilding and checks complete message logs,
+  `--wfail`, text lints and code-quality metrics in both ordinary and `module` files.
+  It edits open documents and saves twice to catch stale messages or duplicated metrics.
+  Native cases compare the generated C and `.ilean` files, check initializer selection across
+  overlapping import paths, and run executables with and without a runtime dependency on Lean.
+  Both the slow suite and the toolchain compatibility suite supply a test installation.
+  For a standalone comparison, pass `--toolchain TOOLCHAIN` and `--installation PATH`.
+  Omitting the installation uses the SDK's bundled Beam.
 - [tests/test-save-trace-format.py](../tests/test-save-trace-format.py): independent target-Lake
   decoding and artifact-hash verification of a broker-written trace, plus a POSIX file-size-limit
   regression for buffered write failure. Fast and native qualification run it. Repeat
@@ -427,8 +436,8 @@ BEAM_INSTALL_TEST_PRESEED_ELAN=require bash tests/test-beam-install.sh
 
 The save suite also runs [tests/test-beam-deferred-save.py](../tests/test-beam-deferred-save.py).
 It uses the oldest supported Lean release pinned by `tests/save_olean_project/lean-toolchain`.
-Deferred compilation is required on all supported releases; both the wrapper and LSP tests run
-without a feature-availability skip. The wrapper test checks both Lake options and declaration-scoped
+All supported releases provide deferred compilation. The wrapper, LSP and native distribution
+tests exercise its rejection unconditionally. The wrapper test checks both Lake options and declaration-scoped
 `compiler.postponeCompile`: sync must report the unsupported readiness reason, both save commands
 must reject the checkpoint, and every prior artifact and the Lake trace must remain unchanged.
 

@@ -542,63 +542,63 @@ def qualify(args, lean_prefix, scratch):
     assert build_info["compiledLeanRevision"] == metadata["components"]["frontends"]["compilerRevision"] == build_info["loadedLeanRevision"], build_info
     assert build_info["sourceRevision"] == metadata["sourceCommit"], build_info
     assert build_info["buildId"] == metadata["buildId"] and build_info["buildId"], build_info
-    if build_info["lakeSupportsDeferredCompilation"]:
-        # Current Lake defers this compilation to leanir. A zero-build checkpoint must reject it
-        # without invalidating the artifact family already published by Lake.
-        postponed_config = config.replace("maxRecDepth = 777", 'maxRecDepth = 777\ncompiler.postponeCompile = true')
-        for variant, selected_config, selected_source in [
-            ("lake-option", postponed_config, "module\npublic def value : Nat := 3\n"),
-            ("source-option", config, "module\nset_option compiler.postponeCompile true in\npublic def value : Nat := 4\n"),
-        ]:
-            (project / "lakefile.toml").write_text(selected_config)
-            source.write_text("module\npublic def value : Nat := 3\n")
-            run([lake, "--no-cache", "build", "Demo"], cwd=project, env=env)
-            trace_path = project / ".lake" / "build" / "lib" / "lean" / "Demo.trace"
-            prior_trace = trace_path.read_bytes()
-            def artifact_family():
-                paths = list((project / ".lake" / "build" / "lib" / "lean").glob("Demo.*"))
-                paths += list((project / ".lake" / "build" / "ir").glob("Demo.*"))
-                return {path: path.read_bytes() for path in paths if path.is_file()}
-            prior_family = artifact_family()
-            source.write_text(selected_source)
-            postponed_log = scratch / "postponed-owner.log"
-            with postponed_log.open("w") as log:
-                owner = subprocess.Popen([str(beam), "--root", str(project), "serve"],
-                                         cwd=project, env=env, stdout=log, stderr=log)
+
+    # Current Lake defers this compilation to leanir. A zero-build checkpoint must reject it
+    # without invalidating the artifact family already published by Lake.
+    postponed_config = config.replace("maxRecDepth = 777", 'maxRecDepth = 777\ncompiler.postponeCompile = true')
+    for variant, selected_config, selected_source in [
+        ("lake-option", postponed_config, "module\npublic def value : Nat := 3\n"),
+        ("source-option", config, "module\nset_option compiler.postponeCompile true in\npublic def value : Nat := 4\n"),
+    ]:
+        (project / "lakefile.toml").write_text(selected_config)
+        source.write_text("module\npublic def value : Nat := 3\n")
+        run([lake, "--no-cache", "build", "Demo"], cwd=project, env=env)
+        trace_path = project / ".lake" / "build" / "lib" / "lean" / "Demo.trace"
+        prior_trace = trace_path.read_bytes()
+        def artifact_family():
+            paths = list((project / ".lake" / "build" / "lib" / "lean").glob("Demo.*"))
+            paths += list((project / ".lake" / "build" / "ir").glob("Demo.*"))
+            return {path: path.read_bytes() for path in paths if path.is_file()}
+        prior_family = artifact_family()
+        source.write_text(selected_source)
+        postponed_log = scratch / "postponed-owner.log"
+        with postponed_log.open("w") as log:
+            owner = subprocess.Popen([str(beam), "--root", str(project), "serve"],
+                                     cwd=project, env=env, stdout=log, stderr=log)
+            try:
+                for _ in range(600):
+                    if "serving Beam session" in postponed_log.read_text():
+                        break
+                    assert owner.poll() is None, postponed_log.read_text()
+                    time.sleep(0.1)
+                else:
+                    raise AssertionError(postponed_log.read_text())
+                assert json.loads(call("sync", "Demo.lean").stdout)["ok"]
+                unsupported = call("save", "Demo.lean", ok=False)
+                # Retain the actual subprocess failure before JSON decoding can obscure it.
+                evidence = {
+                    "variant": variant, "argv": unsupported.args,
+                    "returncode": unsupported.returncode,
+                    "stdout": unsupported.stdout, "stderr": unsupported.stderr,
+                }
+                receipt = project / ".beam" / f"deferred-compilation-{variant}.json"
+                receipt.parent.mkdir(parents=True, exist_ok=True)
+                write_report(receipt, evidence)
+                assert unsupported.returncode != 0, unsupported
                 try:
-                    for _ in range(600):
-                        if "serving Beam session" in postponed_log.read_text():
-                            break
-                        assert owner.poll() is None, postponed_log.read_text()
-                        time.sleep(0.1)
-                    else:
-                        raise AssertionError(postponed_log.read_text())
-                    assert json.loads(call("sync", "Demo.lean").stdout)["ok"]
-                    unsupported = call("save", "Demo.lean", ok=False)
-                    # Retain the actual subprocess failure before JSON decoding can obscure it.
-                    evidence = {
-                        "variant": variant, "argv": unsupported.args,
-                        "returncode": unsupported.returncode,
-                        "stdout": unsupported.stdout, "stderr": unsupported.stderr,
-                    }
-                    receipt = project / ".beam" / f"deferred-compilation-{variant}.json"
-                    receipt.parent.mkdir(parents=True, exist_ok=True)
-                    write_report(receipt, evidence)
-                    assert unsupported.returncode != 0, unsupported
-                    try:
-                        failure = json.loads(unsupported.stdout)["error"]
-                    except json.JSONDecodeError as error:
-                        raise AssertionError(f"deferred-compilation save returned invalid JSON: {evidence}") from error
-                    assert failure["code"] == "saveUnsupportedSetup", failure
-                    assert failure["data"]["sync"]["readiness"]["reason"] == "deferredCompilation", failure
-                    assert "compiler.postponeCompile" in failure["message"] and "lake build" in failure["message"], failure
-                    assert trace_path.read_bytes() == prior_trace
-                    assert artifact_family() == prior_family
-                    call("stop", timeout=10)
-                    assert owner.wait(timeout=30) == 0, postponed_log.read_text()
-                finally:
-                    _cleanup_owner(owner, [beam, "--root", project], env=env)
-            (project / "lakefile.toml").write_text(config)
+                    failure = json.loads(unsupported.stdout)["error"]
+                except json.JSONDecodeError as error:
+                    raise AssertionError(f"deferred-compilation save returned invalid JSON: {evidence}") from error
+                assert failure["code"] == "saveUnsupportedSetup", failure
+                assert failure["data"]["sync"]["readiness"]["reason"] == "deferredCompilation", failure
+                assert "compiler.postponeCompile" in failure["message"] and "lake build" in failure["message"], failure
+                assert trace_path.read_bytes() == prior_trace
+                assert artifact_family() == prior_family
+                call("stop", timeout=10)
+                assert owner.wait(timeout=30) == 0, postponed_log.read_text()
+            finally:
+                _cleanup_owner(owner, [beam, "--root", project], env=env)
+        (project / "lakefile.toml").write_text(config)
 
     plugins = list(private.glob("*beam_Beam_LSP*"))
     assert len(plugins) == 1, plugins

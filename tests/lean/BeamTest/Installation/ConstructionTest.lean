@@ -61,15 +61,15 @@ private def checkStageOutput (directory : System.FilePath) : IO Unit := do
     require (!validSharedRuntimePaths paths) s!"invalid shared-runtime inputs were accepted: {paths}"
 
 private def checkCanonicalVersions : IO Unit := do
-  for (toolchain, version) in [("leanprover/lean4:v4.34.0", "4.34.0"),
-      ("leanprover/lean4:v4.34.0-rc2", "4.34.0-rc2"), ("leanprover/lean4:v4.34.2", "4.34.2")] do
+  for (toolchain, version) in [("leanprover/lean4:v4.36.0", "4.36.0"),
+      ("leanprover/lean4:v4.36.0-rc2", "4.36.0-rc2"), ("leanprover/lean4:v4.36.2", "4.36.2")] do
     require (Beam.Installation.ToolchainPolicy.canonicalLeanVersion? toolchain == some version) s!"canonical selector was not parsed: {toolchain}"
-  for invalid in ["leanprover/lean4:v4.34", "leanprover/lean4:v4.34.0-rc0",
-      "leanprover/lean4:v4.34.0-rc01", "leanprover/lean4:v04.34.0", "leanprover/lean4:v4.34.0-beta1",
+  for invalid in ["leanprover/lean4:v4.36", "leanprover/lean4:v4.36.0-rc0",
+      "leanprover/lean4:v4.36.0-rc01", "leanprover/lean4:v04.36.0", "leanprover/lean4:v4.36.0-beta1",
       "leanprover/lean4-nightly:nightly-2026-08-01", "lean4-stage0"] do
     require (Beam.Installation.ToolchainPolicy.canonicalLeanVersion? invalid).isNone s!"noncanonical selector was accepted: {invalid}"
-  require (expectedCanonicalLeanVersionPrefix? "leanprover/lean4:v4.34.0-rc2" ==
-    some "Lean (version 4.34.0-rc2,") "canonical Lean version prefix should use the exact RC"
+  require (expectedCanonicalLeanVersionPrefix? "leanprover/lean4:v4.36.0-rc2" ==
+    some "Lean (version 4.36.0-rc2,") "canonical Lean version prefix should use the exact RC"
 
 /-- Discarding a build directory removes toolchain links without deleting what they point to.
 The harness creates `discarded-build/lake-home/.lake/build/lib/lean/Init`, a POSIX link to

@@ -824,7 +824,7 @@ entry = {
         "bundleId": "delivery-fixture",
         "leanCmd": "lean",
         "plugin": "/fixture/libbeam.so",
-        "toolchain": "leanprover/lean4:v4.35.0",
+        "toolchain": "leanprover/lean4:v4.37.0",
     },
     "configHash": "delivery-failure-config",
     "daemonBin": str(daemon),

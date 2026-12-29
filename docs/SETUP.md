@@ -211,7 +211,7 @@ The **Suggested Lean versions** list shows local compatible SDKs, the targets ac
 and supported versions available to download. Press Enter at **Build Beam for** to use the
 local compatible SDKs and active targets whose SDKs are still available. If two names resolve to
 the same Lean compiler, the suggestion keeps the active name. For a different set, enter numbers
-or exact versions such as `4.34.0` or `4.34.0-rc1`, separated by spaces or commas. You can use
+or exact versions such as `4.36.0` or `4.36.0-rc1`, separated by spaces or commas. You can use
 `all` plus an exact version to include the default set and that version.
 
 When Elan has no compatible local SDK, the plan lists the checkout's pinned SDK as a download.
@@ -233,14 +233,14 @@ For example, select two project toolchains in one invocation:
 
 ```bash
 ./scripts/install-beam.sh \
-  --toolchain leanprover/lean4:v4.34.1 \
-  --toolchain leanprover/lean4:v4.35.0
+  --toolchain leanprover/lean4:v4.36.0 \
+  --toolchain leanprover/lean4:v4.37.0
 ```
 
 To add a version while keeping the active Beam targets:
 
 ```bash
-./scripts/install-beam.sh --add-toolchain 4.37.0
+./scripts/install-beam.sh --add-toolchain 4.38.0-rc1
 ```
 
 Use `--add-custom-toolchain <name>` for an existing Elan link. Each retained SDK must still be
@@ -1154,7 +1154,7 @@ travelling or working on a slow connection, install the exact Lean toolchains yo
 Elan cache ahead of time. For example:
 
 ```bash
-elan toolchain install leanprover/lean4:v4.35.0
+elan toolchain install leanprover/lean4:v4.37.0
 ```
 
 Then run the installer with `--toolchain <toolchain>` for each release you need.

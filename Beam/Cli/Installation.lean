@@ -99,8 +99,7 @@ def compilerBuildInfo : Json := Json.mkObj [
   ("compiledLeanRevision", toJson Beam.BuildInfo.compiled.compilerRevision),
   ("loadedLeanRevision", toJson Lean.githash),
   ("sourceRevision", toJson Beam.BuildInfo.compiled.sourceRevision),
-  ("buildId", toJson Beam.BuildInfo.compiled.buildId),
-  ("lakeSupportsDeferredCompilation", toJson Beam.Installation.Bundled.lakeSupportsDeferredCompilation)
+  ("buildId", toJson Beam.BuildInfo.compiled.buildId)
 ]
 
 

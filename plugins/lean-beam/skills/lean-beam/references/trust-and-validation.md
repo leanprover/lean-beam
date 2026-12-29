@@ -90,7 +90,7 @@ and absence of a bug shared by every checker.
 
 ## Commands and availability
 
-Lean 4.35+ provides integrated `lake check` and `lake comparator`. On Linux, with
+Supported Lean versions provide integrated `lake check` and `lake comparator`. On Linux, with
 `bubblewrap` available, a solution project containing `lake-manifest.json`, and a reviewed challenge
 configuration at an absolute trusted path, run in the solution project. Prepare a clean checking
 environment and authenticate the challenge module and its referenced definitions before executing
@@ -108,9 +108,3 @@ is not acceptance. Do not disable the sandbox to work around platform/setup fail
 
 `lake check --paranoid` checks the project's default targets and standard axioms, but does not match
 a trusted challenge. It therefore answers a different question from `lake comparator`.
-
-Lean 4.34 toolchains do not provide these integrated commands. Beam does
-not supply an equivalent command for them: arrange a separately qualified checking environment or
-report independent confirmation as unavailable. The former standalone
-[comparator repository](https://github.com/leanprover/comparator) is archived; its old installation
-instructions are not the current integrated workflow.

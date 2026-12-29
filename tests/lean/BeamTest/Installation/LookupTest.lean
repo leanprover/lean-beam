@@ -86,7 +86,7 @@ private def remedyExample (directory : System.FilePath) : IO Unit := do
       installerToolchain? := some "requested'alias" }
     installationRoot := root / "versions" / String.ofList (List.replicate 64 'a')
     installContext := .current root
-    retainedTargets := #["leanprover/lean4:v4.35.0", "retained'alias"]
+    retainedTargets := #["leanprover/lean4:v4.37.0", "retained'alias"]
     sourceCommit? := some (String.ofList (List.replicate 40 'b')) }
   let .install command precondition := target.remedy
     | throw <| IO.userError "named targets did not produce an installer remedy"
@@ -178,7 +178,7 @@ private def checkShadowedAlias (directory : System.FilePath) (phase : String) : 
   discard <| stage directory home
   let installation ← Beam.Installation.openExecutable (home / ("libexec/beam-cli" ++ suffix)) .cli false
   let project := directory / "project"
-  IO.FS.writeFile (project / "lean-toolchain") "leanprover/lean4:v4.34.1\n"
+  IO.FS.writeFile (project / "lean-toolchain") "leanprover/lean4:v4.36.0\n"
   match phase, ← installation.lookup project with
   | "absent", .ok reference | "removed", .ok reference =>
       let exact ← Beam.resolveExistingPath (directory / "sdk-0/bin" / ("lean" ++ suffix))
@@ -188,8 +188,8 @@ private def checkShadowedAlias (directory : System.FilePath) (phase : String) : 
       let foreign ← Beam.resolveExistingPath (directory / "foreign/bin" / ("lean" ++ suffix))
       require (Beam.sameCanonicalPath target.selected.command foreign) "healthy alias did not shadow the exact release"
       require (target.selected.path == project / "lean-toolchain" &&
-        target.selected.text == "leanprover/lean4:v4.34.1" &&
-        target.selected.installerToolchain? == some "v4.34.1")
+        target.selected.text == "leanprover/lean4:v4.36.0" &&
+        target.selected.installerToolchain? == some "v4.36.0")
         "unavailable shadowing alias lost the selecting file, text, or local link"
   | "missing-compiler", .error (.selection (.io _))
     | "nonfile-compiler", .error (.selection (.io _))
@@ -283,7 +283,7 @@ private def runFullFixture (directory : System.FilePath) : IO Unit := do
   require (!original.sameRuntime (← accepted other project)) "independent installations shared a runtime identity"
   selector "../sdk-0"
   require (original.sameRuntime (← accepted installation project)) "project-relative alias changed the retained binding"
-  selector "leanprover/lean4:v4.34.1"
+  selector "leanprover/lean4:v4.36.0"
   require (original.sameRuntime (← accepted installation project)) "exact installed descriptor changed the binding"
   selector "fixture-second"
   let second ← accepted installation project

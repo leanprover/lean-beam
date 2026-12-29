@@ -21,15 +21,13 @@ A Lean release line is the canonical `major.minor` family recorded in
 
 - The core product goal is still the small Lean request shaped like `runAt(pos, "lean text")`,
   with typed request and response data.
-- The supported Lean release window is 4.34–4.38. The repository defaults to 4.38.0-rc1, a release
-  candidate. Lean 4.28–4.33, including their RC and patch
-  variants, are no longer admitted by the validated-toolchain or compatible-release-line registries.
-  Lean 4.33 is retired because its module writer can report success after a payload or close-time
-  write failure. Beam cannot recover the missing error by checking its later artifact copy.
-  The [upstream fix](https://github.com/leanprover/lean4/pull/14204) checks stream failure after
-  closing the generated module. The validated minimum,
-  [Lean 4.34.1](https://github.com/leanprover/lean4/blob/v4.34.1/src/library/module.cpp#L394-L404),
-  includes this fix.
+- The supported Lean release window is 4.36–4.38. The repository defaults to 4.38.0-rc1.
+  Lean 4.36 introduced the per-command snapshot API for
+  [code-quality entries](https://github.com/leanprover/lean4/pull/15234). Beam uses it to
+  preserve metrics on save alongside persistent text lints and Lake messages. This avoids
+  separate handling for 4.35's command-state tasks and 4.34's missing metric extension.
+  Projects pinned to 4.34 or 4.35 lose standard installation and qualification, including
+  RC and patch variants. Keep an older matching installation for those projects.
 - Exact CI-validated Lean toolchains listed in `validated-lean-toolchains`: the latest stable point
   release of each stable line, plus the pinned RC before its stable release. Linux runs the exact
   compatibility matrix; macOS runs it in full
@@ -40,8 +38,8 @@ A Lean release line is the canonical `major.minor` family recorded in
   qualification probe for their exact fingerprint.
   Shims must name the Lean/Lake API boundary they support and should be removed when the support
   window no longer needs them.
-- The tested Lean SDKs 4.34.1, 4.35.0, and 4.36.0 declare `IO.Process.Child.pid` with a
-  consuming child argument, while their C runtime implementations borrow it. Lean 4.37 and 4.38
+- Lean 4.36.0 declares `IO.Process.Child.pid` with a
+  consuming child argument, while its C runtime borrows it. Lean 4.37 and 4.38
   also borrow the argument in the Lean declaration.
   Beam uses the borrowed `Beam.processChildPid` declaration
   to avoid retaining child objects and their standard-stream pipe handles. Remove this declaration
@@ -53,9 +51,11 @@ A Lean release line is the canonical `major.minor` family recorded in
   directly. Nightlies are not added to the validated release registry.
 - Module saves publish the `.ir.sig` companion and its Lake output descriptor on every supported
   toolchain. The internal module-save request requires an IR signature output path. Save traces
-  use Lake's full `ModulePreSetup.trace` directly. Lake 4.34–4.35 require the C output descriptor;
-  4.36+ and current nightly SDKs use optional `ModuleOutputDescrs.c?`. Beam supplies the generated C
-  descriptor on both shapes.
+  use Lake's full `ModulePreSetup.trace` and supply `some c` for `ModuleOutputDescrs.c?`.
+  [SaveFrontend](../Beam/LSP/SaveFrontend.lean) uses Lean's internal lint collector.
+  [SaveCodegen](../Beam/LSP/SaveCodegen.lean) uses the internal environment updater only
+  for native emission. Remove these adapters when supported SDKs expose snapshot finalization and
+  batch-equivalent initializer selection for file workers.
 - `Lean.Lsp.VersionedTextDocumentIdentifier` uses positional construction and matching across
   the `version?` → `version` field rename in
   [Lean #16237](https://github.com/leanprover/lean4/pull/16237), reverted by

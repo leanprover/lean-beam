@@ -15,6 +15,7 @@ def write (root : FilePath) : IO Unit := do
   IO.FS.createDirAll root
   let spec : LeanSaveSpec := {
     moduleName := "Saved"
+    logFileName := "Src/Saved.lean"
     oleanPath := root / "Saved.olean"
     oleanServerPath? := some (root / "Saved.olean.server")
     oleanPrivatePath? := some (root / "Saved.olean.private")
@@ -33,27 +34,30 @@ def write (root : FilePath) : IO Unit := do
     -- Binary bytes and CRLF ensure the trace uses artifact hashing rather than text normalization.
     IO.FS.writeBinFile path <| (path.fileName.getD "").toUTF8 ++ ⟨#[0, 255, 13, 10]⟩
   IO.FS.writeFile (root / "spec.json") (toJson spec).pretty
-  writePrivateSaveTrace spec
+  writePrivateSaveTrace spec #[{
+    fileName := "/worker/Saved.lean", pos := ⟨7, 3⟩, severity := .warning
+    kind := .anonymous, caption := "Check", data := "  line one\nline two  "
+  }]
   let original ← IO.FS.readBinFile spec.tracePath
   let unsupported := { spec with
     tracePath := root / "unsupported-schema.trace.candidate"
     traceMetadata :=
       spec.traceMetadata.setObjVal! "schemaVersion" (toJson ("unknown trace format" : String)) }
-  let rejected ← try writePrivateSaveTrace unsupported *> pure false catch
+  let rejected ← try writePrivateSaveTrace unsupported #[] *> pure false catch
     | .userError .. => pure true
     | error => throw error
   require "unknown target trace schema is rejected" rejected
   require "unsupported schema does not create a candidate" (!(← unsupported.tracePath.pathExists))
   require "unsupported schema preserves the prior trace"
     ((← IO.FS.readBinFile spec.tracePath) == original)
-  let occupied ← try writePrivateSaveTrace spec *> pure false catch
+  let occupied ← try writePrivateSaveTrace spec #[] *> pure false catch
     | .alreadyExists .. => pure true
     | error => throw error
   require "trace preparation rejects an occupied candidate" occupied
   require "occupied candidate is not overwritten" ((← IO.FS.readBinFile spec.tracePath) == original)
   let missingParent := root / "missing-private-parent"
   let missing := { spec with tracePath := missingParent / "Saved.trace.candidate" }
-  let rejected ← try writePrivateSaveTrace missing *> pure false catch
+  let rejected ← try writePrivateSaveTrace missing #[] *> pure false catch
     | .noFileOrDirectory .. => pure true
     | error => throw error
   require "trace preparation rejects a missing parent" rejected
@@ -62,7 +66,7 @@ def write (root : FilePath) : IO Unit := do
   IO.FS.removeFile spec.cPath
   try
     let missingOutput := { spec with tracePath := root / "missing-output.trace.candidate" }
-    let rejected ← try writePrivateSaveTrace missingOutput *> pure false catch
+    let rejected ← try writePrivateSaveTrace missingOutput #[] *> pure false catch
       | .noFileOrDirectory .. => pure true
       | error => throw error
     require "missing C output rejects trace preparation" rejected
@@ -75,6 +79,6 @@ def write (root : FilePath) : IO Unit := do
 /-- Reuse prepared inputs so the caller can impose an I/O failure only on finalization. -/
 def writePrepared (root : FilePath) : IO Unit := do
   let spec ← IO.ofExcept <| Json.parse (← IO.FS.readFile (root / "spec.json")) >>= fromJson?
-  writePrivateSaveTrace spec
+  writePrivateSaveTrace spec #[]
 
 end BeamTest.Broker.SaveTraceFixture

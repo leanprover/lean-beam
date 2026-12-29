@@ -8,6 +8,8 @@ import Lean.Compiler
 import Lean.Shell
 import Lean.Server.FileWorker.RequestHandling
 import Lean.Server.Requests
+import Beam.LSP.SaveFrontend
+import Beam.LSP.SaveCodegen
 import Beam.LSP.Lib.Diagnostics
 import Beam.LSP.Lib.Request
 import Beam.LSP.Lib.ExternalBuild
@@ -81,7 +83,8 @@ instance : Lean.Lsp.FileSource SaveReadinessParams where
 
 /-- Internal success payload for artifact serialization. -/
 structure SaveArtifactsResult where
-  written : Bool := true
+  /-- Complete frontend messages for Lake replay, independent of client display limits. -/
+  messages : Array SerialMessage
   version : Nat
   textHash : UInt64
   deriving FromJson, ToJson
@@ -351,9 +354,6 @@ private def checkExpectedDocument
           s!"expected hash {expectedTextHash}, got {currentTextHash}"
     }
 
-private def snapshotTreeMessageLog (snaps : Array Lean.Language.Snapshot) : MessageLog :=
-  snaps.foldl (fun log snap => log ++ snap.diagnostics.msgLog) MessageLog.empty
-
 private def messageSeverityCount (severity : MessageSeverity) (messages : Array Lean.Message) : Nat :=
   messages.foldl (init := 0) fun count msg =>
     if msg.severity == severity then count + 1 else count
@@ -435,12 +435,8 @@ private def deferredCompilationMessage? (state : Elab.Command.State) : Option St
     none
 
 def collectSaveReadiness
-    (doc : Lean.Server.FileWorker.EditableDocument) :
-    RequestM
-      (SaveReadinessResult ×
-        Option Elab.Command.State ×
-        Array Lean.Widget.InteractiveDiagnostic ×
-        Array String) := do
+    (doc : Lean.Server.FileWorker.EditableDocument) (snapshot : SaveSnapshot) :
+    RequestM (SaveReadinessResult × Option Elab.Command.State) := do
   let (rawCurrent, rawSticky) ← collectWorkerAndStickyDiagnostics doc
   let diagnostics := Beam.LSP.Lib.userVisibleDiagnostics rawCurrent
   let diagnosticErrors := diagnostics.filter (fun diag => diag.severity? == some .error)
@@ -449,8 +445,7 @@ def collectSaveReadiness
     (Beam.LSP.Lib.userVisibleDiagnostics rawSticky).map fun diag =>
       saveDiagnosticOfInteractive diag (saveBlocking := false)
   -- Mirror Lean batch/Lake's current save-blocking message gate for the snapshot tree.
-  let frontendLog := snapshotTreeMessageLog <| Lean.Language.toSnapshotTree doc.initSnap |>.getAll
-  let frontendMessages := frontendLog.unreported.toArray
+  let frontendMessages := snapshot.messages
   let frontendErrorCount := messageSeverityCount MessageSeverity.error frontendMessages
   let frontendWarningCount := messageSeverityCount MessageSeverity.warning frontendMessages
   let commandErrors ← commandErrorMessages frontendMessages
@@ -459,7 +454,7 @@ def collectSaveReadiness
   -- Each frontend error already has a located diagnostic above. Do not also return an
   -- unlocated copy of the same Message; command-only blockers are added separately below.
   let textHash := currentDocumentTextHash doc
-  let some cmdState := Lean.Language.Lean.waitForFinalCmdState? doc.initSnap
+  let some cmdState := Lean.Language.Lean.waitForFinalCmdState? snapshot.initial
     | let (fallbackDiagnostics, blockingEvidenceInferred) :=
         if frontendErrorCount == 0 then
           let hasError := collectedDiagnostics.any (·.severity? == some .error)
@@ -487,7 +482,7 @@ def collectSaveReadiness
         saveReadyMessage? := some (saveArtifactsErrorMessage diagnosticErrors commandErrors)
         blockingEvidenceInferred
         : SaveReadinessResult
-      }, none, diagnosticErrors, commandErrors)
+      }, none)
   let deferredMessage? := deferredCompilationMessage? cmdState
   let saveReady := frontendErrorCount == 0 && deferredMessage?.isNone
   let readiness : SaveReadinessResult := {
@@ -508,18 +503,17 @@ def collectSaveReadiness
     blockingEvidenceInferred := false
     blockingCommandMessages := saveBlockingCommandMessages deferredMessage?.toArray
   }
-  pure (readiness, some cmdState, diagnosticErrors, commandErrors)
+  pure (readiness, some cmdState)
 
 def saveCurrentArtifacts
     (doc : Lean.Server.FileWorker.EditableDocument)
-    (snaps : List Snapshots.Snapshot)
     (p : SaveArtifactsParams) : RequestM SaveArtifactsResult := do
   checkRequestCancelled
   checkExpectedDocument doc p.expectedVersion p.expectedTextHash
-  let (readiness, cmdState?, diagnosticErrors, commandErrors) ← collectSaveReadiness doc
+  let snapshot := SaveSnapshot.collect doc.initSnap
+  let (readiness, cmdState?) ← collectSaveReadiness doc snapshot
   unless readiness.saveReady do
-    throw <| RequestError.invalidParams <| readiness.saveReadyMessage?.getD
-      (saveArtifactsErrorMessage diagnosticErrors commandErrors)
+    throw <| RequestError.invalidParams <| readiness.saveReadyMessage?.getD "document is not ready to save"
   let some cmdState := cmdState?
     | throw <| RequestError.invalidParams "document did not elaborate successfully"
   let env := cmdState.env
@@ -538,12 +532,15 @@ def saveCurrentArtifacts
   if let some bcFile := p.bcFile?.map mkFilePath then
     targetFiles := targetFiles.push bcFile
   validateArtifactPaths targetFiles
-  let trees := snaps.toArray.map (·.infoTree)
+  let trees := snapshot.snaps.filterMap (·.infoTree?)
+  let messages ← snapshot.replayMessages
+  let moduleEnv ← snapshot.checkpointEnvironment cmdState doc.meta.text
   -- These are isolated private destinations. A failure may leave a partial family; canonical
   -- publication and recovery belong to the broker after this task acknowledges completion.
-  writeModuleArtifacts env oleanFile moduleFiles
+  writeModuleArtifacts moduleEnv oleanFile moduleFiles
   ensureParentDir ileanFile
   writeIlean doc.meta doc.initSnap.stx mainModule trees ileanFile
+  let env := codegenEnvironment env
   let cOutput ← (Lean.Compiler.LCNF.emitC mainModule).toIO'
     { fileName := "", fileMap := default }
     { env }
@@ -555,7 +552,7 @@ def saveCurrentArtifacts
     ensureParentDir bcFile
     Lean.IR.emitLLVM env mainModule bcFile.toString
   pure {
-    written := true
+    messages
     version := doc.meta.version
     textHash := currentDocumentTextHash doc
   }
@@ -566,9 +563,8 @@ def handleSaveArtifacts
   try
     let doc ← RequestM.readDoc
     checkExpectedDocument doc p.expectedVersion p.expectedTextHash
-    let t := doc.reporter.bindCheap (fun _ => doc.cmdSnaps.waitAll)
-    let task ← RequestM.mapTaskCostly t fun (snaps, _) => do
-      saveCurrentArtifacts doc snaps p
+    let task ← RequestM.mapTaskCostly doc.reporter fun _ => do
+      saveCurrentArtifacts doc p
     -- Map the terminal task outcome, after the module filename adapter has finished its cleanup.
     -- FileWorker may still replace this response with requestCancelled; that bare error does
     -- not acknowledge completion to the broker.
@@ -586,7 +582,7 @@ def handleSaveReadiness
   checkExpectedDocument doc p.expectedVersion p.expectedTextHash
   let t := doc.reporter
   RequestM.mapTaskCostly t fun _ => do
-    let (readiness, _, _, _) ← collectSaveReadiness doc
+    let (readiness, _) ← collectSaveReadiness doc (SaveSnapshot.collect doc.initSnap)
     pure readiness
 
 end Beam.LSP.Save

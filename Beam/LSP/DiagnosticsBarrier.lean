@@ -47,9 +47,9 @@ partial def waitForDocumentVersion (version : Nat) : RequestM Lean.Server.FileWo
 
 def resultOfDocument
     (doc : Lean.Server.FileWorker.EditableDocument)
-    (saveReadiness : Save.SaveReadinessResult) : Result := {
+    (snapshot : Save.SaveSnapshot) (saveReadiness : Save.SaveReadinessResult) : Result := {
   version := doc.meta.version
-  hasFatalSnapshot := (Lean.Language.toSnapshotTree doc.initSnap).getAll.any (·.isFatal)
+  hasFatalSnapshot := snapshot.snaps.any (·.isFatal)
   directImports := importsOfHeader ⟨doc.initSnap.stx⟩
   saveReadiness
 }
@@ -62,7 +62,8 @@ def handle (p : Lean.Lsp.WaitForDiagnosticsParams) : RequestM (RequestTask Resul
     -- request handlers using `IO.hasFinished` on `doc.cmdSnaps` have completed.
     let t := doc.reporter.bindCheap (fun _ => doc.cmdSnaps.waitAll)
     RequestM.mapTaskCostly t fun _ => do
-      let (saveReadiness, _, _, _) ← Save.collectSaveReadiness doc
-      pure <| resultOfDocument doc saveReadiness
+      let snapshot := Save.SaveSnapshot.collect doc.initSnap
+      let (saveReadiness, _) ← Save.collectSaveReadiness doc snapshot
+      pure <| resultOfDocument doc snapshot saveReadiness
 
 end Beam.LSP.DiagnosticsBarrier

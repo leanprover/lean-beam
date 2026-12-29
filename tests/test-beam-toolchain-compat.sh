@@ -460,4 +460,6 @@ run_step "construct installation for $toolchain" run_installation_construction
 run_step "recorded target membership for $toolchain" run_target_membership_check
 run_step "save trace reader $toolchain" run_save_trace_reader
 run_step "module artifact replay $toolchain" run_module_artifact_compat
+run_step "checkpoint diagnostics and initialization $toolchain" \
+  python3 tests/test-save-replay.py --installation "$tmp_bundle_dir/install-root/current" --toolchain "$toolchain"
 run_step "stale diagnostic wording $toolchain" run_stale_diagnostic_compat
