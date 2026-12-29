@@ -215,6 +215,6 @@ fill a report while the original is pending. Avoid attributing a client approval
 worker without server evidence.
 
 While a call is pending, draft the report locally without invoking another Beam tool. After
-settlement, use `lean-beam feedback-report` or MCP `beam_feedback_report` to prepare it. See
+settlement, use `lean-beam feedback-report` or `beam_feedback_report` if listed by MCP. See
 [feedback reports](feedback.md) for inputs, optional local bundles, and confidentiality rules.
 Review paths, source snippets, and payloads before sharing. Beam returns the report to the caller.

@@ -137,14 +137,11 @@ It forwards its arguments. `--max-unfinished-requests N` sets the ordinary execu
 (default 32) described under [Transport Lifetime](#transport-lifetime); `N` must be a decimal integer
 from 1 to 1024, and any other value is rejected at startup, before the server reads stdin.
 This is unrelated to Lean's thread count and to the output byte budgets.
-`--toolset <full|core>` selects the exposed MCP tool profile at startup (default `full`). `core`
-exposes the compact authoring set plus server identity and guidance
-(`beam_version`, `beam_skill`, `lean_update`, `lean_sync`,
-`lean_refresh`, `lean_run_at`, `lean_goals`, `lean_todo`, `lean_save`, `lean_close_save`,
-`lean_close`, `lean_drop_workspace`) to reduce per-turn schema token overhead in clients that load
-all tool schemas eagerly; tools outside the active toolset (such as `lean_code_action_resolve`,
-`beam_feedback_report`, `beam_stats`, handles, and LSP navigation tools) belong to `full`, and
-calls to them under `core` return JSON-RPC `-32602`.
+`--toolset <core|full>` selects the [public tools](#public-tools) at startup. The default `core`
+profile reduces discovery overhead for clients that load every schema. Pass `--toolset full`
+for navigation, handles, code action resolution, statistics and feedback. Calls to tools outside
+the selected profile return JSON-RPC `-32602`.
+
 Both standalone and bundled MCP use
 [Beam/Installation/Lookup.lean](../Beam/Installation/Lookup.lean) to select a complete runtime
 from the installation's published component set. A standalone set may contain several targets;
@@ -329,16 +326,18 @@ request dispatcher and runtime teardown boundary.
 
 ## Public Tools
 
-`tools/list` contains:
+The default `core` profile exposes 12 tools.
 
-- process utilities: `beam_version`, `beam_skill`, `beam_stats`
-- workspace-bound feedback report: `beam_feedback_report`
-- cache eviction: `lean_drop_workspace`
-- curated Lean operations projected from `Beam.Lean.Operation`
+- Read server identity and guidance with `beam_version` and `beam_skill`.
+- Check a file with `lean_update`, `lean_sync` or `lean_refresh`.
+- Inspect and probe proofs with `lean_goals`, `lean_todo` and `lean_run_at`.
+- Save or close with `lean_save`, `lean_close_save` and `lean_close`.
+- Evict a workspace with `lean_drop_workspace`.
 
-The Lean operations include update/sync/refresh/save/close operations, runAt and explicit follow-up
-handle operations, hover and navigation, document/workspace symbols, goals, todo discovery, and
-code-action resolution. Raw LSP methods and generic broker escape hatches are intentionally absent.
+Start the server with `--toolset full` to expose all 25 tools. This adds LSP navigation,
+`lean_code_action_resolve`, proof handles, `beam_stats` and `beam_feedback_report`.
+Check `tools/list` on the active connection before using these tools.
+Raw LSP methods and generic broker escape hatches are intentionally absent.
 
 The [proof-probe limitations](STATUS.md#operational-notes) also apply to `lean_run_at`,
 `lean_run_at_handle`, `lean_run_with`, and `lean_run_with_linear`: introducing a local `let rec` in a

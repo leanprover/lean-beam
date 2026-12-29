@@ -90,8 +90,11 @@ daemon registry status, startup log tail, and recent daemon incident records.
 
 ## MCP
 
+The default `core` profile omits `beam_feedback_report`. Use the CLI or start the server with
+`--toolset full` (installer registration flag `--mcp-toolset full`).
+
 Call `beam_feedback_report` with the same required fields plus an explicit local workspace
-descriptor. Beam validates that local target even when confidential mode omits project context:
+descriptor. Beam validates the workspace even when confidential mode omits project context.
 
 ```json
 {

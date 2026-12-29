@@ -230,7 +230,8 @@ class McpClient:
             installation = Path(os.environ["BEAM_TEST_INSTALLATION"])
             exe = installation / "bin/lean-beam-mcp"
             require(exe.is_file(), f"missing constructed MCP companion: {exe}")
-            cmd = [str(exe)]
+            # The stress scenarios exercise handles, stats and feedback.
+            cmd = [str(exe), "--toolset", "full"]
         env = os.environ.copy()
         if extra_env is not None:
             env.update({str(key): str(value) for key, value in extra_env.items()})

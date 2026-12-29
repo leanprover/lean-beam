@@ -50,13 +50,22 @@ def check_skill(cli, mcp, cwd, env):
     for args in [("../SKILL.md",), ("unknown",), ("guide", "profiling")]:
         assert not skill(*args, ok=False), args
 
-    for toolset in ["core", "full"]:
+    catalogs = {}
+    for toolset in ["default", "core", "full"]:
+        command = [mcp] if toolset == "default" else [mcp, "--toolset", toolset]
         client = stdio.McpClient(cwd, cwd, 30, label=f"skill-{toolset}",
-                                 server_command=[mcp, "--toolset", toolset], extra_env=env)
+                                 server_command=command, extra_env=env)
         try:
             client.initialize()
             tools = stdio.expect_result(client.request("tools/list"))["tools"]
-            assert any(tool["name"] == "beam_skill" for tool in tools)
+            catalogs[toolset] = tools
+            names = {tool["name"] for tool in tools}
+            assert "beam_skill" in names and "lean_run_at" in names
+            assert ("beam_stats" in names) == (toolset == "full")
+            if toolset == "default":
+                stdio.expect_error_message_contains(
+                    client.request("tools/call", {"name": "beam_stats", "arguments": {}}),
+                    -32602, "not enabled in the 'core' MCP toolset")
             assert client.call_tool("beam_skill", {})["markdown"] == pages["guide"]
             for topic, markdown in pages.items():
                 result = client.call_tool("beam_skill", {"topic": topic})
@@ -68,6 +77,7 @@ def check_skill(cli, mcp, cwd, env):
             assert client.call_tool("beam_version")["runtime_active"] is False
         finally:
             client.close()
+    assert catalogs["default"] == catalogs["core"]
 
 
 with tempfile.TemporaryDirectory(prefix="beam-entrypoints-") as temporary:

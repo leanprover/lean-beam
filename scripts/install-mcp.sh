@@ -94,8 +94,8 @@ set_codex_parallel_tool_calls() {
 register_codex_mcp_server() {
   ensure_mcp_config_dir "$codex_home" "Codex home" || return
   ensure_codex_mcp_config_replaceable
-  if [ "$mcp_toolset" = "core" ]; then
-    CODEX_HOME="$codex_home" codex mcp add lean-beam -- "$bin_home/lean-beam-mcp" --toolset core >/dev/null || return
+  if [ "$mcp_toolset" = "full" ]; then
+    CODEX_HOME="$codex_home" codex mcp add lean-beam -- "$bin_home/lean-beam-mcp" --toolset full >/dev/null || return
   else
     CODEX_HOME="$codex_home" codex mcp add lean-beam -- "$bin_home/lean-beam-mcp" >/dev/null || return
   fi
@@ -150,8 +150,8 @@ write_claude_mcp_registration() {
   fi
   if [ "$status" -eq 0 ]; then
     operation="add"
-    if [ "$mcp_toolset" = "core" ]; then
-      HOME="$claude_mcp_home" claude mcp add --scope user lean-beam -- "$bin_home/lean-beam-mcp" --toolset core >/dev/null || status=$?
+    if [ "$mcp_toolset" = "full" ]; then
+      HOME="$claude_mcp_home" claude mcp add --scope user lean-beam -- "$bin_home/lean-beam-mcp" --toolset full >/dev/null || status=$?
     else
       HOME="$claude_mcp_home" claude mcp add --scope user lean-beam -- "$bin_home/lean-beam-mcp" >/dev/null || status=$?
     fi

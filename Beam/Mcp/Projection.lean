@@ -252,6 +252,8 @@ inductive Toolset where
 
 namespace Toolset
 
+def default : Toolset := .core
+
 def key : Toolset → String
   | .full => "full"
   | .core => "core"
