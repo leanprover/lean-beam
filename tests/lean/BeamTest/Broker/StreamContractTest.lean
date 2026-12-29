@@ -135,9 +135,9 @@ private def syncVersion
 
 private partial def waitForBrokerExit
     (broker : Beam.Broker.BackendProcess)
-    (tries : Nat := 200) : IO Unit := do
+    (tries : Nat := 200) : IO UInt32 := do
   match ← broker.observe with
-  | some (.exited _) => pure ()
+  | some (.exited code) => pure code
   | some (.waitFailed error) => throw error
   | none =>
     if tries == 0 then
@@ -145,6 +145,44 @@ private partial def waitForBrokerExit
     else
       IO.sleep 25
       waitForBrokerExit broker (tries - 1)
+
+private def waitForBrokerCleanExit
+    (broker : Beam.Broker.BackendProcess)
+    (label : String) : IO Unit := do
+  let code ← waitForBrokerExit broker
+  unless code == 0 do
+    throw <| IO.userError s!"{label}: daemon exited with code {code}, expected 0"
+
+private partial def waitForPendingMarker
+    (path : System.FilePath)
+    (pendingTask : Task (Except IO.Error (Except Beam.Broker.BrokerClientFailure Beam.Broker.Response)))
+    (label : String)
+    (tries : Nat := 400) : IO String := do
+  if ← path.pathExists then
+    let text := (← IO.FS.readFile path).trimAscii.toString
+    if !text.isEmpty then
+      return text
+  if ← IO.hasFinished pendingTask then
+    let detail :=
+      match pendingTask.get with
+      | .error err => s!"task error: {err}"
+      | .ok (.error failure) => s!"client failure: {failure.detail}"
+      | .ok (.ok response) => s!"response: {(toJson response).compress}"
+    throw <| IO.userError s!"in-flight request finished before writing {label}: {detail}"
+  if tries == 0 then
+    throw <| IO.userError s!"timed out waiting for {label} at {path}"
+  IO.sleep 25
+  waitForPendingMarker path pendingTask label (tries - 1)
+
+private def requirePidExited (label : String) (pid : Nat) : IO Unit := do
+  unless System.Platform.isWindows do
+    let out ← IO.Process.output {
+      cmd := "ps"
+      args := #["-p", toString pid, "-o", "stat="]
+    }
+    let stat := out.stdout.trimAscii.toString
+    if out.exitCode == 0 && !stat.isEmpty && !stat.startsWith "Z" then
+      throw <| IO.userError s!"{label}: backend process {pid} was still live ({stat}) after daemon exit"
 
 private def sendShutdownAndResetConnection (port : UInt16) : IO Unit := do
   let payload := (toJson Beam.Broker.Request.shutdown).compress
@@ -170,7 +208,72 @@ private def checkShutdownResponseBeforeExit (root : System.FilePath) : IO Unit :
       (spawnLeanBroker endpoint root (stdio := capturedBrokerStdio)) fun broker => do
     waitForBrokerReadyForRoot endpoint root
     discard <| expectOk (← runClient endpoint Beam.Broker.Request.shutdown)
-    waitForBrokerExit broker
+    waitForBrokerCleanExit broker "idle shutdown"
+
+/-- Gate daemon shutdown on an active Lean backend request and verify the final shutdown reply,
+the in-flight request outcome, backend teardown, and clean daemon exit all settle before return. -/
+private def checkShutdownSettlesPendingBackendAndReply (root : System.FilePath) : IO Unit := do
+  let probePath := root / "ShutdownPendingProbe.lean"
+  let marker := root / "shutdown-backend-ready"
+  IO.FS.writeFile probePath "import Lean\n\ndef shutdownPendingAnchor : Nat := 1\n"
+  if ← marker.pathExists then IO.FS.removeFile marker
+  let port ← freshTcpPort
+  let endpoint : Beam.Broker.Endpoint := .tcp port
+  try
+    withBrokerFailureEvidence
+        (spawnLeanBroker endpoint root (stdio := capturedBrokerStdio)) fun broker => do
+      waitForBrokerReadyForRoot endpoint root
+      let version ← syncVersion endpoint "ShutdownPendingProbe.lean"
+      let probeText :=
+        "run_cmd do\n" ++
+        "  let pid ← IO.Process.getPID\n" ++
+        "  let ppid ←\n" ++
+        "    if System.Platform.isWindows then pure \"0\"\n" ++
+        "    else do\n" ++
+        "      let out ← IO.Process.output { cmd := \"ps\", args := #[\"-o\", \"ppid=\", \"-p\", toString pid] }\n" ++
+        "      pure out.stdout.trimAscii.toString\n" ++
+        s!"  IO.FS.writeFile {repr marker.toString} s!\"\{pid} \{ppid}\\n\"\n" ++
+        "  for _ in [:2000] do\n" ++
+        "    Lean.Elab.Command.liftCoreM Lean.Core.checkInterrupted\n" ++
+        "    IO.sleep 15\n"
+      let pendingTask ← IO.asTask (prio := .dedicated) do
+        Beam.Broker.sendRequestWithCallbacksTimeoutResult endpoint (inFixtureWorkspace {
+          payload := .runAt {
+            path := "ShutdownPendingProbe.lean"
+            version
+            line := 2
+            character := 0
+            text := probeText
+          }
+          clientRequestId? := some "shutdown-pending-probe"
+        }) testBrokerRequestTimeoutMs {} .standalone
+      let markerText ← waitForPendingMarker marker pendingTask "pending backend shutdown marker"
+      let parts := markerText.splitOn " " |>.filter (!·.isEmpty)
+      let some watchdogPid := parts[1]?.bind String.toNat?
+        | throw <| IO.userError s!"unexpected pending backend marker '{markerText}'"
+      discard <| expectOk (← runClient endpoint {
+        Beam.Broker.Request.shutdown with clientRequestId? := some "shutdown-final-reply"
+      })
+      waitForBrokerCleanExit broker "pending-backend shutdown"
+      if watchdogPid != 0 then
+        requirePidExited "pending-backend shutdown" watchdogPid
+      let some pendingOutcome ← Beam.waitTaskWithTimeout pendingTask 15000
+        | throw <| IO.userError "in-flight request did not settle after daemon shutdown"
+      match pendingOutcome with
+      | .error err =>
+          throw <| IO.userError s!"in-flight request task failed during daemon shutdown: {err}"
+      | .ok (.error failure) =>
+          throw <| IO.userError s!"in-flight request lost its reply during daemon shutdown: {failure.detail}"
+      | .ok (.ok (.successResult ..)) =>
+          throw <| IO.userError "in-flight pending request unexpectedly succeeded during daemon shutdown"
+      | .ok (.ok (.errorResult failure)) =>
+          let code := failure.error.code
+          unless code == "requestCancelled" || code == "workerExited" do
+            throw <| IO.userError
+              s!"unexpected in-flight error code '{code}' during daemon shutdown: {failure.error.message}"
+  finally
+    if ← marker.pathExists then try IO.FS.removeFile marker catch _ => pure ()
+    if ← probePath.pathExists then try IO.FS.removeFile probePath catch _ => pure ()
 
 private def checkInitialRequestErrors (endpoint : Beam.Broker.Endpoint) : IO Unit := do
   for (header?, expected) in #[(some "16777217\n", "exceeds 16777216 bytes"),
@@ -594,12 +697,13 @@ def main : IO Unit := do
     discard <| expectOk (← runClient endpoint Beam.Broker.Request.stats)
 
     sendShutdownAndResetConnection port
-    waitForBrokerExit broker
+    waitForBrokerCleanExit broker "reset-connection shutdown"
     match ← Beam.Daemon.standaloneDaemonGenerationStatus endpoint testWorkspaceId root identity with
     | .probeFailed { cause := .transport .connect _, .. } => pure ()
     | status =>
         throw <| IO.userError s!"stopped daemon was classified as {repr status}"
     checkShutdownResponseBeforeExit root
+    checkShutdownSettlesPendingBackendAndReply root
   try
     withBrokerFailureEvidence
       (spawnLeanBroker endpoint root (identity? := some identity)
