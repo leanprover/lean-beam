@@ -48,9 +48,10 @@ consistency, exactly one `lean-beam` server per client, marketplace paths, unset
 Codex `env_vars` (`ELAN_TOOLCHAIN`, `ELAN_HOME`),
 tracked-tree cleanliness (`git ls-files`, ignoring untracked local tool files such as `.mcp.json`),
 icon constraints when present, and the two files in `plugins/lean-beam/skills/lean-beam/`.
-All three client manifests share one semver `version` (`>= Beam.Version.projectVersion`).
-Bump it when shipping skill, manifest, or asset updates so cached Claude Code installs pick up
-the update. Changes to `docs/workflow/` ship with the Beam runtime.
+All three client manifests share one `X.Y.Z` plugin version. Bump it when shipping skill,
+manifest, or asset updates so cached Claude Code installs pick up the update. The Beam runtime
+has its own version. Runtime-only changes, including edits to `docs/workflow/`, do not require
+a plugin version bump.
 
 The opt-in test copies the files listed by `git ls-files` into a temporary package. It installs
 that package in private client homes and marks only its two empty test projects as trusted in

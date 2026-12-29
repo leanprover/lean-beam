@@ -16,13 +16,6 @@ PLUGIN_ROOT = ROOT / "plugins" / "lean-beam"
 PLUGIN_SKILL = PLUGIN_ROOT / "skills" / "lean-beam"
 
 
-def project_version():
-    text = (ROOT / "Beam" / "Version.lean").read_text(encoding="utf-8")
-    match = re.search(r'def projectVersion\s*:\s*String\s*:=\s*\n\s*"([^"]+)"', text)
-    assert match, "could not parse projectVersion from Beam/Version.lean"
-    return match.group(1)
-
-
 def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
@@ -35,12 +28,6 @@ def check_square_png(path):
     width, height = struct.unpack(">II", data[16:24])
     assert width == height, f"{path} must be square, got {width}x{height}"
     assert 512 <= width <= 2048, f"{path} dimensions must be 512..2048 px, got {width}x{height}"
-
-
-def parse_semver(value):
-    match = re.fullmatch(r"(\d+)\.(\d+)\.(\d+)", value or "")
-    assert match, f"expected X.Y.Z semver version, got {value!r}"
-    return tuple(int(part) for part in match.groups())
 
 
 def tracked_paths():
@@ -65,9 +52,6 @@ def beam_server(client, config):
 
 
 def main():
-    runtime_version = project_version()
-    runtime_semver = parse_semver(runtime_version)
-
     # Marketplaces must declare exactly one lean-beam plugin pointing at ./plugins/lean-beam.
     codex_mp = read_json(ROOT / ".agents" / "plugins" / "marketplace.json")
     assert codex_mp["name"] == "lean-beam", codex_mp
@@ -81,7 +65,7 @@ def main():
     assert claude_mp["plugins"][0]["name"] == "lean-beam", claude_mp
     assert claude_mp["plugins"][0]["source"] == "./plugins/lean-beam", claude_mp
 
-    # Client plugin manifests must agree on name, valid semver (>= runtime version), and MCP config.
+    # All clients ship the same plugin version, independent of the Beam runtime.
     codex = read_json(PLUGIN_ROOT / ".codex-plugin" / "plugin.json")
     claude = read_json(PLUGIN_ROOT / ".claude-plugin" / "plugin.json")
     agy = read_json(PLUGIN_ROOT / ".antigravity-plugin" / "plugin.json")
@@ -91,7 +75,9 @@ def main():
     for label, manifest in (("codex", codex), ("claude", claude), ("agy", agy)):
         assert manifest.get("name") == "lean-beam", (label, manifest)
         ver = manifest.get("version")
-        assert parse_semver(ver) >= runtime_semver, (label, ver, runtime_version)
+        assert isinstance(ver, str) and re.fullmatch(r"\d+\.\d+\.\d+", ver), (
+            f"{label} expected X.Y.Z plugin version, got {ver!r}"
+        )
         versions.add(ver)
         assert manifest.get("description"), (label, manifest)
     assert len(versions) == 1, f"plugin manifests disagree on version: {versions}"
