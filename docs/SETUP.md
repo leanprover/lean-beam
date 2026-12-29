@@ -793,6 +793,11 @@ The plugin installs a copy of the Lean skill and registers one local MCP server 
 Lean, download toolchains, build Beam, or run installation hooks. When using the standalone
 installer for this setup, skip agent registration at the prompt.
 
+The plugin passes no `--toolset` argument, so the selected server determines which tools you
+get. This version defaults to [core](MCP.md#public-tools). For full MCP access, disable the
+plugin before switching to [manual registration](#installer-and-manual-mcp-registration)
+with `--toolset full`. This avoids starting two servers.
+
 For [bundled Beam](#use-beam-bundled-with-lean), check the Elan proxy and selected SDK as
 described above. For a [standalone install](#install-beam-from-this-checkout), put its wrapper
 directory first on the client's `PATH`. Check `lean-beam-mcp --version` from the Lean project

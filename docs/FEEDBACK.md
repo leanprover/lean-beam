@@ -90,11 +90,11 @@ daemon registry status, startup log tail, and recent daemon incident records.
 
 ## MCP
 
-`beam_feedback_report` is exposed when `lean-beam-mcp` runs with `--toolset full` (register with
-`--mcp-toolset full` in `scripts/install-beam.sh`, or use `lean-beam feedback-report` from the CLI
-under the default `core` MCP profile). Call `beam_feedback_report` with the same required fields
-plus an explicit local workspace descriptor. Beam validates that local target even when
-confidential mode omits project context:
+The default `core` profile omits `beam_feedback_report`. Use the CLI or start the server with
+`--toolset full` (installer registration flag `--mcp-toolset full`).
+
+Call `beam_feedback_report` with the same required fields plus an explicit local workspace
+descriptor. Beam validates the workspace even when confidential mode omits project context.
 
 ```json
 {

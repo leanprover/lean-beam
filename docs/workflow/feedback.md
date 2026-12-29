@@ -1,6 +1,6 @@
 # Feedback Reports
 
-`lean-beam feedback-report` (MCP: `beam_feedback_report`) returns a pasteable bug report card to the
+`lean-beam feedback-report` (full MCP toolset: `beam_feedback_report`) returns a pasteable bug report card to the
 caller. Beam never uploads or submits it.
 
 ## Input

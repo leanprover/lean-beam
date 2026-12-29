@@ -176,7 +176,7 @@ Once cleanup is confirmed:
 
 ## Stats And Signs Of Good Use
 
-`lean-beam open-files` and `lean-beam stats` (MCP: `beam_stats`) are debugging/telemetry tools—do
+`lean-beam open-files` and `lean-beam stats` (full MCP toolset: `beam_stats`) are debugging/telemetry tools—do
 not call them during routine authoring turns.
 
 - `open-files` reports each tracked file's `disk_status` (`matches_tracked`, `differs_from_tracked`,
