@@ -48,22 +48,24 @@ def TargetRemedy.command? : TargetRemedy → Option String
 private def quoteArgument (text : String) : String :=
   "'" ++ text.replace "'" "'\\''" ++ "'"
 
+private inductive InstallerTargetError where
+  | unsupportedRelease
+  | invalidSelector (detail : String)
+
 /-- Only suggest commands the existing source installer accepts; never execute a candidate. -/
-private def additiveFlag (toolchain : String) : Except String String := do
+private def additiveFlag (toolchain : String) : Except InstallerTargetError String := do
   if (System.FilePath.mk toolchain).isAbsolute ||
       ["./", "../", ".\\", "..\\"].any (fun start => toolchain.startsWith start) then
-    throw "a filesystem selector must be registered under an Elan link name before installation"
+    throw <| .invalidSelector "a filesystem selector must be registered under an Elan link name before installation"
   if Beam.Installation.ToolchainPolicy.releaseToolchainSupported toolchain then
     return "--add-toolchain"
   if toolchain.startsWith "leanprover/lean4:" then
-    throw <| s!"this Beam revision does not support official target '{toolchain}' for installation. " ++
-      "Use a Beam revision that supports the project's existing Lean toolchain; " ++
-      "leave the project's lean-toolchain and dependency pins unchanged"
+    throw .unsupportedRelease
   -- Match valid_custom_toolchain_name in scripts/install-beam.sh.
   if ["", ".", ".."].contains toolchain || toolchain.startsWith "-" ||
       toolchain.toList.any (fun c => c.isWhitespace || c.toNat < 32 || c.toNat == 127 ||
         c == ',' || c == '\\') then
-    throw "the installer requires a valid custom Elan toolchain name"
+    throw <| .invalidSelector "the installer requires a valid custom Elan toolchain name"
   return "--add-custom-toolchain"
 
 def UnavailableTarget.remedy (target : UnavailableTarget) : TargetRemedy := Id.run do
@@ -71,7 +73,11 @@ def UnavailableTarget.remedy (target : UnavailableTarget) : TargetRemedy := Id.r
     | none => pure none
     | some name =>
       match additiveFlag name with
-      | .error detail => return .manual detail
+      | .error .unsupportedRelease =>
+        return .manual <| s!"This Beam revision does not support official target '{name}' for installation. " ++
+          "Use a Beam revision that supports the project's existing Lean toolchain and " ++
+          "leave the project's lean-toolchain and dependency pins unchanged"
+      | .error (.invalidSelector detail) => return .manual detail
       | .ok flag => pure (some (flag, name))
   if let .bundled := target.installContext then
     return .manual <| "bundled Beam serves only its containing Lean installation; use Beam bundled " ++
@@ -90,7 +96,12 @@ def UnavailableTarget.remedy (target : UnavailableTarget) : TargetRemedy := Id.r
     return .manual <| "this target name is already installed for a different compiler path. " ++
       "Check the SDK or Elan link before replacing the target set"
   for name in target.retainedTargets do
-    if let .error detail := additiveFlag name then return .manual detail
+    if let .error err := additiveFlag name then
+      let reason := match err with
+        | .unsupportedRelease => "this Beam revision does not support that Lean release"
+        | .invalidSelector detail => detail
+      return .manual <| s!"The retained target '{name}' blocks installation because {reason}. " ++
+        "Review the installed targets before retrying. Leave the project pins unchanged"
   let command := "BEAM_INSTALL_ROOT=" ++ quoteArgument installRoot.toString ++
     " ./scripts/install-beam.sh " ++ flag ++ " " ++ quoteArgument requested
   let revision := target.sourceCommit?.map (fun commit => s!" at revision {commit}") |>.getD ""

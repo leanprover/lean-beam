@@ -112,12 +112,20 @@ private def remedyExample (directory : System.FilePath) : IO Unit := do
       { target with installContext := .unrecognized },
       { target with installContext := .unconfirmed root },
       { target with selected.installerToolchain? := none },
-      { target with retainedTargets := #["requested'alias"] },
-      { target with retainedTargets := #["/unregistered-sdk"] },
-      { target with retainedTargets := #["leanprover/lean4:v4.33.1"] }] do
+      { target with retainedTargets := #["requested'alias"] }] do
     match manual.remedy with
     | .manual _ => pure ()
     | .install .. => throw <| IO.userError "unestablished installer context received a command"
+  for (name, reason) in [("leanprover/lean4:v4.33.1", "does not support that Lean release"),
+      ("alias with spaces", "valid custom Elan toolchain name"),
+      ("/unregistered-sdk", "filesystem selector")] do
+    let blocked := { release with retainedTargets := #["retained'alias", name] }
+    let .manual detail := blocked.remedy
+      | throw <| IO.userError "invalid retained target received an installer command"
+    require (detail.contains s!"retained target '{name}'" && detail.contains reason)
+      s!"missing retained target or failure reason in {detail}"
+    require (!detail.contains "project's existing Lean toolchain")
+      "retained target failure blamed the requested project toolchain"
   let output : RemedyFixtureOutput := { custom, official, installRoot := root.toString }
   IO.println (Lean.toJson output).compress
 
