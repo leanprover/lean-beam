@@ -426,11 +426,13 @@ client protocol.
   accepts, even when its proof fails kernel replay. Restarting the session or refreshing
   affected importers does not repair checkpoints already published. See
   [external-build recovery](workflow/trust-and-validation.md#external-builds-and-retained-state).
-- Full file-worker crash recovery ([#339](https://github.com/leanprover/lean-beam/issues/339))
-  is deferred beyond 0.2.0. Recovery currently depends on an explicit worker-failure reply; a crash
-  need not produce one. After an observed failure, use `sync` to reopen the affected file as described
-  in [worker recovery](SYNC_AND_DIAGNOSTICS.md). A request that never receives a failure reply is
-  not covered by that recovery path; stop the session and wait for cleanup before starting a new one.
+- Full worker recovery ([#339](https://github.com/leanprover/lean-beam/issues/339)) remains
+  deferred beyond 0.2.0. Beam depends on an explicit failure reply. On Lean 4.36–4.38 a
+  request sent after a crash can wait indefinitely.
+  [Lean #16337](https://github.com/leanprover/lean4/pull/16337) addresses this in 4.39 development
+  builds. After a reported worker failure, use `sync` to reopen the file. If no reply arrives,
+  stop the owning session and confirm cleanup before starting another one. See
+  [worker recovery](SYNC_AND_DIAGNOSTICS.md#worker-errors-and-document-recovery).
 - For open files in Lake workspaces, Beam uses Lean's native stale-dependency diagnostic when a synced
   source change makes an importer need refresh. Beam does not yet implement Lean's dynamic watched-file
   registration, so external source changes that never pass through `sync` remain outside the current

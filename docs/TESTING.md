@@ -608,6 +608,14 @@ or accepts an explicit `leanprover/lean4-nightly:nightly-YYYY-MM-DD`, then invok
 qualification command above. Mutable aliases are rejected. Selection details are retained under
 `.native-test/selection/`, including the dated tag before installation starts.
 
+For Lean 4.39 and later, native qualification also runs two crash scenarios against the
+relocated Beam CLI. A disposable worker exits after a completed `sync` or during elaboration
+after `update`. The next `sync` must report `workerCrashed`, clear obsolete progress and leave
+a sibling document usable. A second `sync` must recover the unchanged document. These checks
+depend on [Lean #16337](https://github.com/leanprover/lean4/pull/16337).
+The fast suite's [worker recovery tests](../tests/test-worker-recovery.py) still cover
+explicit failure replies on older SDKs.
+
 The workflow clears inherited `ELAN_TOOLCHAIN`, `LEAN_SYSROOT`, and `LAKE_CACHE_DIR` values and
 leaves the repository's `lean-toolchain` and public toolchain registries unchanged. Keep the lane
 advisory rather than a required branch-protection check: an upstream nightly regression can affect
