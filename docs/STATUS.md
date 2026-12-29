@@ -111,6 +111,11 @@ Forced process termination and backend/channel failures are separate lifecycle e
 responsive cancellation remains a future improvement; callers should not rely on stronger stopping
 guarantees today.
 
+An active kernel evaluation can keep allocating memory after cancellation
+([#459](https://github.com/leanprover/lean-beam/issues/459)). A Lake project can
+[configure Lean's per-process memory limit](SETUP.md#limit-lean-worker-memory).
+Beam does not impose a session-wide memory budget or forcibly restart a worker on cancellation.
+
 ## Operational Notes
 
 The base request remains intentionally small:
