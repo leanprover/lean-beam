@@ -63,7 +63,8 @@ private def checkUnavailableContext (installation : Installation) (project : Sys
         "CLI invented an installer command without a supported context"
 
 private structure RemedyFixtureOutput where
-  command : String
+  custom : String
+  official : String
   installRoot : String
   deriving Lean.ToJson
 
@@ -88,10 +89,14 @@ private def remedyExample (directory : System.FilePath) : IO Unit := do
     installContext := .current root
     retainedTargets := #["leanprover/lean4:v4.37.0", "retained'alias"]
     sourceCommit? := some (String.ofList (List.replicate 40 'b')) }
-  let .install command precondition := target.remedy
+  let .install custom precondition := target.remedy
     | throw <| IO.userError "named targets did not produce an installer remedy"
   require ((precondition.splitOn "source checkout").length > 1) "remedy omitted its checkout precondition"
-  for unsupported in ["leanprover/lean4:v4.33.1", "leanprover/lean4:stable", "alias with spaces"] do
+  let release := { target with selected.installerToolchain? := some "leanprover/lean4:v4.37.1" }
+  let .install official _ := release.remedy
+    | throw <| IO.userError "compatible release did not produce an installer remedy"
+  for unsupported in ["leanprover/lean4:v4.33.1", "leanprover/lean4:stable", "alias with spaces",
+      "-option", "alias,alias", ".", "..", "alias\\name"] do
     let bad := { target with selected.installerToolchain? := some unsupported }
     match bad.remedy with
     | .manual detail =>
@@ -107,12 +112,21 @@ private def remedyExample (directory : System.FilePath) : IO Unit := do
       { target with installContext := .unrecognized },
       { target with installContext := .unconfirmed root },
       { target with selected.installerToolchain? := none },
-      { target with retainedTargets := #["/unregistered-sdk"] },
-      { target with retainedTargets := #["leanprover/lean4:v4.33.1"] }] do
+      { target with retainedTargets := #["requested'alias"] }] do
     match manual.remedy with
     | .manual _ => pure ()
     | .install .. => throw <| IO.userError "unestablished installer context received a command"
-  let output : RemedyFixtureOutput := { command, installRoot := root.toString }
+  for (name, reason) in [("leanprover/lean4:v4.33.1", "does not support that Lean release"),
+      ("alias with spaces", "valid custom Elan toolchain name"),
+      ("/unregistered-sdk", "filesystem selector")] do
+    let blocked := { release with retainedTargets := #["retained'alias", name] }
+    let .manual detail := blocked.remedy
+      | throw <| IO.userError "invalid retained target received an installer command"
+    require (detail.contains s!"retained target '{name}'" && detail.contains reason)
+      s!"missing retained target or failure reason in {detail}"
+    require (!detail.contains "project's existing Lean toolchain")
+      "retained target failure blamed the requested project toolchain"
+  let output : RemedyFixtureOutput := { custom, official, installRoot := root.toString }
   IO.println (Lean.toJson output).compress
 
 private def admitsControl (installation : Installation) (owner daemon : System.FilePath) : IO Bool := do
