@@ -12,7 +12,7 @@ elan Windows distribution is deferred pending the libuv investigation and fixes.
 
 Start here to install Beam, connect your agent, and verify the connection. The later sections cover
 direct CLI use; [Maintenance and recovery](MAINTENANCE.md) covers an existing installation.
-For editing and checkpoint workflows, use the [agent workflow](../skills/lean-beam/references/guide.md).
+For editing and checkpoint workflows, use the [agent workflow](workflow/guide.md).
 Exact tool and checkpoint behavior lives in
 [MCP](MCP.md) and [Sync and diagnostics](SYNC_AND_DIAGNOSTICS.md).
 
@@ -303,12 +303,12 @@ Opening or syncing a Lean file can run Lake's dependency setup. If imported modu
 may build them before Lean elaborates the file. A request for one file can therefore consume
 build-like CPU, memory, and time. Avoid overlapping this preparation with another heavy build when
 resources are limited. Before an external build, establish completed session cleanup as described
-in the [local batch-build procedure](../skills/lean-beam/references/workflow-details.md#before-a-local-batch-build).
+in the [local batch-build procedure](workflow/workflow-details.md#before-a-local-batch-build).
 Cancelling the client does not establish that dependency preparation has stopped.
 
 Command positions use Lean/LSP coordinates: line and character are zero-based, and character counts
 UTF-16 code units. To probe a tactic replacement, select its first character after indentation
-to use its before-state. See [Position Semantics](../skills/lean-beam/references/workflow-details.md#position-semantics)
+to use its before-state. See [Position Semantics](workflow/workflow-details.md#position-semantics)
 for the argument order and a before/after example.
 
 `lean-beam doctor` inspects session state, recovery details, and recent daemon incident paths before
@@ -381,8 +381,8 @@ Read those commands like this:
 Tactic probes through the CLI or MCP cannot introduce local `let rec` definitions, even valid ones.
 Save the complete enclosing theorem or definition and sync to check it, then use the returned
 version for later probes; edits invalidate existing handles. A speculative check of one complete
-declaration at a command position uses Lean's normal termination checks. See the skill's
-[local recursion workflow](../skills/lean-beam/references/lean-run-at-semantics.md#5-introducing-local-recursion-in-a-tactic-probe).
+declaration at a command position uses Lean's normal termination checks. See the
+[local recursion workflow](workflow/lean-run-at-semantics.md#5-introducing-local-recursion-in-a-tactic-probe).
 
 Position and range probes are version-bound. Use the `version` returned by `lean-beam update` or
 `lean-beam sync` for `run-at`, `hover`, `signature-help`, `definition`, `references`,
@@ -443,7 +443,7 @@ If you edit the importer too, save its source before refreshing it and checkpoin
 
 This updates the chosen modules; it does not validate every transitive importer. Apply the same
 order to other affected files you intend to use. For full project evidence, follow the
-[batch-build procedure](../skills/lean-beam/references/workflow-details.md#before-a-local-batch-build)
+[batch-build procedure](workflow/workflow-details.md#before-a-local-batch-build)
 after confirmed cleanup. For a blocked barrier, follow the
 [dependency recovery guidance](SYNC_AND_DIAGNOSTICS.md#failures-and-recovery) instead of
 repeating probes against retained state.
@@ -461,7 +461,7 @@ use a successful CI `lake build` from a clean checkout or clean Lake build direc
 batch-build evidence.
 
 If no successful clean CI result is available, or when investigating code that may observe server
-mode, use the [local batch-build procedure](../skills/lean-beam/references/workflow-details.md#before-a-local-batch-build)
+mode, use the [local batch-build procedure](workflow/workflow-details.md#before-a-local-batch-build)
 once. It requires confirmation from the original owner or supervisor that the owner and all
 producers completed cleanup before cleaning or building. If cleanup is pending, failed, or
 unconfirmed, stop and coordinate.
@@ -471,9 +471,9 @@ contract and the distinction between the inner loop and batch builds live in
 [SYNC_AND_DIAGNOSTICS.md](SYNC_AND_DIAGNOSTICS.md#development-checkpoints-and-batch-validation).
 
 Independent proof confirmation needs a separate trusted challenge and checking environment; follow
-[trust and proof confirmation](../skills/lean-beam/references/trust-and-validation.md).
+[trust and proof confirmation](workflow/trust-and-validation.md).
 
-Read the [Lean workflow guide](../skills/lean-beam/references/guide.md) with `lean-beam skill`.
+Read the [Lean workflow guide](workflow/guide.md) with `lean-beam skill`.
 
 ### CLI Output And Lifecycle Reference
 
@@ -722,24 +722,29 @@ installation, restart the server and refresh the client's tool list.
 If MCP discovery returns `-32024`, the server is busy. Wait for capacity and retry discovery.
 If a successful `tools/list` omits `beam_skill`, check `beam_version` on that connection.
 If the CLI rejects `skill` as unknown, check `lean-beam version` on that executable.
-For older installations, follow [Setup and identity](../skills/lean-beam/references/troubleshooting.md#setup-and-identity).
-Different builds can share a version number.
+Beam builds with and without the guide can both report `0.2.0`. Updating a client plugin
+alone cannot add a missing command to the CLI or server. Check for duplicate registrations
+and stale executables, then upgrade the selected Beam installation. For bundled Beam,
+follow the [toolchain instructions](#use-beam-bundled-with-lean). See
+[Setup and identity](workflow/troubleshooting.md#setup-and-identity) for cleanup and recovery.
 
 ## Install The Lean Skill Manually
 
 The installed skill tells an agent how to fetch the guide. Installing it is separate from
 installing the native commands or registering MCP, including when Beam comes with Lean.
 
-Install the [`skills/lean-beam`](../skills/lean-beam) directory from a Beam release or
-checkout using your client's skill installation workflow.
+Copy the [Lean skill directory](../plugins/lean-beam/skills/lean-beam) from a Beam checkout.
+It contains `SKILL.md` and `agents/openai.yaml`. The CLI and MCP server supply the workflow pages.
+If you previously copied the skill manually, move the old directory outside your client's skill
+search paths first. This keeps old reference pages out of the new install.
 [Installer Locations And Overrides](#installer-locations-and-overrides) lists the Beam conventions
 that the doctor checks.
 
-For Codex on Linux or macOS, run these commands from that matching Beam checkout:
+For Codex on Linux or macOS, run these commands from the root of the checkout:
 
 ```bash
 mkdir -p "$HOME/.agents/skills"
-cp -R skills/lean-beam "$HOME/.agents/skills/"
+cp -R plugins/lean-beam/skills/lean-beam "$HOME/.agents/skills/"
 ```
 
 On Windows, copy the same whole folder into your user's `.agents/skills` directory. Codex documents
@@ -770,8 +775,8 @@ directory to `PATH` (which pins the executable to that SDK) or keep the
 The plugin and the running server can come from different revisions. Use `beam_skill` on
 the connected server for the [guide and topics](#read-the-guide-from-beam). If discovery
 succeeds but omits that tool, check `beam_version` and follow
-[Setup and identity](../skills/lean-beam/references/troubleshooting.md#setup-and-identity).
-The plugin cache can contain instructions for a different build.
+[Setup and identity](workflow/troubleshooting.md#setup-and-identity).
+Ignore workflow pages left in older plugin caches.
 
 Add the repository marketplace once in Codex:
 
@@ -795,7 +800,7 @@ Or add the marketplace and install in two steps:
 /plugin install lean-beam@lean-beam
 ```
 
-For an existing Claude Code preview install, follow the
+For an existing Claude Code install, follow the
 [plugin upgrade steps](../plugins/lean-beam/README.md#claude-code) and restart Claude Code.
 The plugin can update its cached skill independently of the installed Beam runtime.
 

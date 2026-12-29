@@ -16,7 +16,7 @@ on:
   pull_request:
     paths:
       - 'Beam/**'
-      - 'skills/lean-beam/references/**'
+      - 'docs/workflow/**'
       - 'tests/**'
       - 'scripts/**'
       - 'Beam.lean'

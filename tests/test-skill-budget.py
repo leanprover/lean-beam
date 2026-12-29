@@ -2,18 +2,17 @@
 # Copyright (c) 2026 Lean FRO LLC. All rights reserved.
 # Released under Apache 2.0 license as described in the file LICENSE.
 
-"""Keep the always-loaded skill body and each on-demand reference file concise."""
+"""Keep the always-loaded skill body and each embedded workflow page concise."""
 
 from pathlib import Path
 import sys
 
 
 REPO = Path(__file__).resolve().parents[1]
-SKILL_DIR = REPO / "skills" / "lean-beam"
-SKILL = SKILL_DIR / "SKILL.md"
-REFERENCES_DIR = SKILL_DIR / "references"
+SKILL = REPO / "plugins/lean-beam/skills/lean-beam/SKILL.md"
+WORKFLOW_DIR = REPO / "docs/workflow"
 # Agents load the whole body whenever the skill triggers. Raising this needs a reason; prefer
-# moving detail to focused files under skills/lean-beam/references/ instead.
+# moving detail to focused files under docs/workflow/ instead.
 SKILL_BUDGET_BYTES = 5_000
 # Keep individual on-demand references bounded so opening one topic does not bloat session context.
 REFERENCE_BUDGET_BYTES = 16_000
@@ -25,11 +24,14 @@ def main() -> int:
     if size > SKILL_BUDGET_BYTES:
         print(
             f"{SKILL.relative_to(REPO)} is {size} bytes, over its {SKILL_BUDGET_BYTES}-byte budget; "
-            "move detail into skills/lean-beam/references/",
+            "move detail into docs/workflow/",
             file=sys.stderr,
         )
         failed = True
-    for ref in sorted(REFERENCES_DIR.glob("*.md")):
+    if not (WORKFLOW_DIR / "guide.md").is_file():
+        print("Missing docs/workflow/guide.md", file=sys.stderr)
+        return 1
+    for ref in sorted(WORKFLOW_DIR.glob("*.md")):
         ref_size = len(ref.read_bytes())
         budget = SKILL_BUDGET_BYTES if ref.name == "guide.md" else REFERENCE_BUDGET_BYTES
         if ref_size > budget:

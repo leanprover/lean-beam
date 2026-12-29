@@ -167,7 +167,7 @@ class ClientDoctorTest(unittest.TestCase):
         report = self.run_doctor("codex")
         finding = next(f for f in self.findings(report) if f["code"] == "skill.notConfigured")
         self.assertEqual(finding["status"], "notConfigured")
-        self.assertIn("complete skills/lean-beam directory", finding["remediation"])
+        self.assertIn("complete plugins/lean-beam/skills/lean-beam directory", finding["remediation"])
         self.assertIn("docs/SETUP.md#install-the-lean-skill-manually", finding["remediation"])
         for args in [("codex",), ("codex", "--verbose")]:
             text = self.run_doctor(*args, as_json=False).stdout

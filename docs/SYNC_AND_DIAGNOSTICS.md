@@ -3,7 +3,7 @@
 This is the canonical contract for Beam sync, refresh, save, progress, diagnostics, and readiness
 reporting across the wrapper, internal broker transport, and MCP server.
 
-For editing and checkpoint workflows, start with the [agent workflow](../skills/lean-beam/references/guide.md).
+For editing and checkpoint workflows, start with the [agent workflow](workflow/guide.md).
 
 Beam never applies source edits to `.lean` files on disk; the client applies source edits. The
 commands below read saved source into Beam's LSP mirror or write Lean/Lake build artifacts; none is
@@ -374,7 +374,7 @@ artifacts into that job. This provides batch-build evidence for the selected pro
 not independent proof confirmation.
 
 If no successful clean CI result is available, or if server-sensitive elaboration is suspected,
-follow the [local batch-build procedure](../skills/lean-beam/references/workflow-details.md#before-a-local-batch-build)
+follow the [local batch-build procedure](workflow/workflow-details.md#before-a-local-batch-build)
 once. Stop all affected CLI owners through their original installations and session selections,
 and drop any affected MCP workspaces. Have their owners or supervisors confirm that all producers
 have stopped and cleanup completed. Only then discard development checkpoints and build. If cleanup is pending, failed,
@@ -383,7 +383,7 @@ or unconfirmed, stop and coordinate; a shutdown acknowledgement or timeout is no
 This is not a required step after every Beam checkpoint; it is the local fallback when no
 successful clean CI result is available. `save_ready` reports checkpoint eligibility; warnings such
 as `sorry` may remain. A clean build does not independently establish the intended theorem or its
-allowed axioms. See [trust and proof confirmation](../skills/lean-beam/references/trust-and-validation.md)
+allowed axioms. See [trust and proof confirmation](workflow/trust-and-validation.md)
 for supported ownership assumptions and the separate comparator workflow.
 
 ## Reporting Surfaces
@@ -727,7 +727,7 @@ and inspect the upstream diagnostics and project configuration. A missing plan i
 guess dependencies or append a build command. If an external build is required, first stop all
 affected CLI owners and drop any affected MCP workspaces. Confirm cleanup with their owners or
 supervisors. Build only after cleanup, then recreate the sessions/workspaces; follow the
-[local build procedure](../skills/lean-beam/references/workflow-details.md#before-a-local-batch-build)
+[local build procedure](workflow/workflow-details.md#before-a-local-batch-build)
 when clean batch-build evidence is needed.
 
 The intended direction is to get structured stale-dependency metadata from Lean's native

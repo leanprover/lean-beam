@@ -19,6 +19,6 @@ Fetch it again after changing servers, toolchains, or executables. Reading it ne
 - MCP error `-32024` means busy. Wait for capacity and retry only the rejected request.
   Failed discovery leaves tool availability unknown. Never duplicate pending work.
 - If a successful `tools/list` omits `beam_skill`, check `beam_version` on that server. If the CLI
-  rejects `skill` as unknown, check `lean-beam version` on the same executable. See
-  [Setup and identity](references/troubleshooting.md#setup-and-identity). Report a missing guide
-  instead of switching installations or guessing from a version number.
+  rejects `skill` as unknown, check `lean-beam version` on the same executable.
+  Report the missing guide. Ask the operator to check for stale installs and upgrade Beam.
+  Reconnect after replacing the server. Never switch installations or guess from a version number.

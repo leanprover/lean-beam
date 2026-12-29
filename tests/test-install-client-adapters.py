@@ -18,6 +18,7 @@ import unittest
 
 
 REPO = Path(__file__).resolve().parents[1]
+SKILL = REPO / "plugins/lean-beam/skills/lean-beam"
 TOOL = Path(sys.argv.pop(1)).resolve()
 
 
@@ -71,6 +72,19 @@ dont_ask=1
 
     def assert_no_config_stage(self, config):
         self.assertEqual(list(config.parent.glob(f"{config.name}.lean-beam-*")), [])
+
+    def test_upgrade_replaces_managed_skill_with_bootstrap(self):
+        target = Path(self.env["CODEX_HOME"]) / "skills/lean-beam"
+        install = 'install_skill_target Codex "$CODEX_HOME/skills"'
+        self.assert_success(self.run_installer(install))
+        (target / "references").mkdir()
+        (target / "references/guide.md").write_text("stale guide")
+        (target / "SKILL.md").write_text("old skill")
+        self.assert_success(self.run_installer(install))
+        files = {f.relative_to(target).as_posix() for f in target.rglob("*") if f.is_file()}
+        self.assertEqual(files, {"SKILL.md", "agents/openai.yaml", ".lean-beam-skill"})
+        for name in ("SKILL.md", "agents/openai.yaml"):
+            self.assertEqual((target / name).read_bytes(), (SKILL / name).read_bytes())
 
     def test_skill_partial_copy_preserves_each_client_install(self):
         for flag, skills_home in [
@@ -396,7 +410,7 @@ install_skill_target Codex "$CODEX_HOME/skills"
         self.assertEqual(proc.returncode, 143, stderr)
         self.assertEqual(
             (target / "SKILL.md").read_bytes(),
-            (REPO / "skills" / "lean-beam" / "SKILL.md").read_bytes(),
+            (SKILL / "SKILL.md").read_bytes(),
         )
         self.assertEqual(list(target.parent.iterdir()), [target])
 

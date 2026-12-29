@@ -1826,7 +1826,7 @@ install_one_skill() {
 install_skill_target() {
   local label="$1"
   local skills_home="$2"
-  install_one_skill "$repo_root/skills/lean-beam" "$skills_home/lean-beam" "lean-beam" || return
+  install_one_skill "$repo_root/plugins/lean-beam/skills/lean-beam" "$skills_home/lean-beam" "lean-beam" || return
   installed_skill_targets+=("$label: lean-beam: $skills_home")
 }
 

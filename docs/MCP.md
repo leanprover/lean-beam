@@ -2,7 +2,7 @@
 
 This is the protocol reference for the experimental `lean-beam-mcp` server. For installation and
 client registration, use the [setup guide](SETUP.md#mcp-setup). For editing and checkpoint workflows,
-start with the [agent workflow](../skills/lean-beam/references/guide.md).
+start with the [agent workflow](workflow/guide.md).
 
 ## Protocol And State Model
 
@@ -346,7 +346,7 @@ tactic returns `success=false`, the original proof state, and no successor handl
 recursion is valid. Save the complete enclosing declaration and call `lean_sync` to validate it;
 use the returned version and fresh handles after the edit. Complete command probes use Lean's
 normal termination checks. The skill's
-[local recursion workflow](../skills/lean-beam/references/lean-run-at-semantics.md#5-introducing-local-recursion-in-a-tactic-probe)
+[local recursion workflow](workflow/lean-run-at-semantics.md#5-introducing-local-recursion-in-a-tactic-probe)
 also explains why this boundary exists and how linear handle consumption applies on failure.
 
 Thirteen observational tools advertise MCP `annotations.readOnlyHint = true`:
@@ -592,7 +592,7 @@ one-time clean local check outside MCP. See the
 [checkpoint contract](SYNC_AND_DIAGNOSTICS.md#development-checkpoints-and-batch-validation).
 `save_ready` means checkpoint eligibility, including snapshots with `sorry` warnings. Tool success,
 empty goals, and checkpoint success do not independently confirm a theorem. Follow
-[trust and proof confirmation](../skills/lean-beam/references/trust-and-validation.md) when that
+[trust and proof confirmation](workflow/trust-and-validation.md) when that
 stronger acceptance is required.
 
 ## Process-Wide Utilities And Feedback

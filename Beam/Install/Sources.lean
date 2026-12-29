@@ -14,7 +14,7 @@ def sourceRootFiles : List String :=
     "validated-lean-toolchains", "compatible-lean-release-lines"]
 
 def sourceDirs : List String :=
-  ["Beam", "skills/lean-beam/references"]
+  ["Beam", "docs/workflow"]
 
 partial def collectTreeFiles (current : System.FilePath) : IO (Array System.FilePath) := do
   let entries := (← current.readDir).qsort (fun a b => a.fileName < b.fileName)

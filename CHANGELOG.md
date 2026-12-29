@@ -6,6 +6,10 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Changed
 
+- Plugin `0.2.2` and the standalone installer ship the same small agent skill. Read the
+  [workflow guide](docs/workflow/guide.md) and topics from the selected Beam installation
+  with `lean-beam skill` or `beam_skill`. The skill no longer bundles a copy of the guide
+  ([#467](https://github.com/leanprover/lean-beam/pull/467), @ejgallego).
 - Support Lean 4.36–4.38. Retire 4.34 and 4.35 to use per-command code-quality tasks.
   Validate stable `v4.36.0` and `v4.37.0` in CI and pin `v4.38.0-rc1` as the repository default toolchain.
 - Compact CLI/MCP profile spans with per-response thread numbers, optional nonempty tags,
@@ -424,6 +428,6 @@ Initial public release.
 
 - Human-facing [README](README.md), [setup](docs/SETUP.md), [compatibility](docs/COMPATIBILITY.md),
   [status](docs/STATUS.md), [testing](docs/TESTING.md), [MCP](docs/MCP.md), and
-  [skill workflow](skills/lean-beam/SKILL.md) docs for the public alpha surface.
+  [agent workflow](docs/workflow/guide.md) docs for the public alpha surface.
 - Conservative release posture: keep the public API small, document known limitations, and defer
   broader dependency/readiness redesigns until Lean or Lake expose stronger primitives.

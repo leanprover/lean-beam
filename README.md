@@ -91,9 +91,9 @@ skill and MCP registration together. Install Beam first and put `lean-beam-mcp` 
 and skip agent setup at the prompt. Register each client only once.
 
 Bundled binaries do not install an agent skill. For bundled Beam without a plugin, install the
-[Lean agent skill](docs/SETUP.md#install-the-lean-skill-manually) from the matching Beam release,
-including its `references` directory, in your client's skill directory. To use MCP, register that
-toolchain's `bin/lean-beam-mcp` with your client; see [MCP setup](docs/SETUP.md#mcp-setup).
+[Lean agent skill](docs/SETUP.md#install-the-lean-skill-manually) manually. It tells the agent
+how to read the workflow guide from the selected CLI or connected server. To use MCP, register
+that toolchain's `bin/lean-beam-mcp` with your client. See [MCP setup](docs/SETUP.md#mcp-setup).
 
 For a standalone installation without the plugin, run one of these commands from the root of
 a Beam checkout. The Codex and Claude commands install the skill and register MCP together.
@@ -139,11 +139,11 @@ checking a newly launched command does not establish which version an existing c
 Setup and workflows:
 
 - [Setup](docs/SETUP.md): install Beam, connect an agent, and verify the connection.
-- [Agent workflow](skills/lean-beam/references/guide.md): editing, speculative checks, and module checkpoints;
-  [workflow details](skills/lean-beam/references/workflow-details.md) cover the detailed procedures.
+- [Agent workflow](docs/workflow/guide.md): editing, speculative checks, and module checkpoints;
+  [workflow details](docs/workflow/workflow-details.md) cover the detailed procedures.
 - [Maintenance and recovery](docs/MAINTENANCE.md): upgrades, toolchain changes,
   sessions, and pruning.
-- [Trust and proof confirmation](skills/lean-beam/references/trust-and-validation.md): checkpoints,
+- [Trust and proof confirmation](docs/workflow/trust-and-validation.md): checkpoints,
   batch builds, and independent proof confirmation.
 
 Reference:

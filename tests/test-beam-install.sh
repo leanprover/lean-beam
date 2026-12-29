@@ -1416,6 +1416,8 @@ run_step "install Lean skills" run_install_from_source --toolchain "$toolchain" 
 
 for skills_home in "$CODEX_HOME/skills" "$CLAUDE_HOME/skills" "$PI_CODING_AGENT_DIR/skills" "$OPENCODE_CONFIG_DIR/skills" "$VIBE_HOME/skills" "$BEAM_AGY_HOME/.gemini/config/skills"; do
   assert_file "$skills_home/lean-beam/SKILL.md"
+  assert_file "$skills_home/lean-beam/agents/openai.yaml"
+  assert_not_exists "$skills_home/lean-beam/references"
   assert_file "$skills_home/lean-beam/.lean-beam-skill"
   assert_not_exists "$skills_home/rocq-beam"
 done

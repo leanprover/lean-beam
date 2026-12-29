@@ -3,8 +3,9 @@
 Check Lean 4 proofs, inspect live proof states, run isolated speculative tactic probes (`lean_run_at`),
 and checkpoint edited Lean modules through Beam without rebuilding the whole project.
 
-This plugin packages the canonical `lean-beam` agent skill (including its reference guides) and the
-local `lean-beam-mcp` stdio MCP server registration for Codex, Claude Code, and Antigravity (`agy`).
+This plugin installs the `lean-beam` skill and registers the local `lean-beam-mcp` stdio server
+for Codex, Claude Code, and Antigravity (`agy`). The skill tells the agent how to read the workflow
+guide from the connected server or selected CLI.
 
 ## Prerequisites
 
@@ -22,6 +23,10 @@ Verify in the environment used to start your client:
 lean-beam-mcp --version
 ```
 
+This checks which server the shell would start. Some bundled builds report Beam `0.2.0`
+and lack `beam_skill`. Updating the plugin alone cannot add the guide to an older server.
+[Verify the plugin](#verify-the-plugin) on the actual connection after installation.
+
 ## Install
 
 ### Claude Code
@@ -37,7 +42,7 @@ Or add the marketplace and install in two steps:
 /plugin install lean-beam@lean-beam
 ```
 
-If you installed the `0.2.0` preview, update the marketplace and the plugin, then restart Claude Code
+To upgrade an existing installation, update the marketplace and plugin, then restart Claude Code
 to load the new skill. The plugin version is independent of the Beam executable version.
 
 ```bash

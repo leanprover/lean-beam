@@ -80,7 +80,6 @@ class MacOSCoverageTest(unittest.TestCase):
     def test_regular_documentation(self):
         self.write("README.md", "updated\n")
         self.write("docs/Guide λ.md")
-        self.write("skills/lean-beam/EXAMPLES.md")
         self.assertFalse(self.required(self.pull_request()))
 
     def test_fixture_git_does_not_start_automatic_services(self):
@@ -97,14 +96,15 @@ class MacOSCoverageTest(unittest.TestCase):
 
     def test_verified_source_uses_platform_profile(self):
         for path in ["Beam/Probe.lean", "native/control_dir.c",
-                     "scripts/install-beam.sh", "skills/lean-beam/references/guide.md"]:
+                     "scripts/install-beam.sh", "docs/workflow/guide.md"]:
             with self.subTest(path=path):
                 self.git("reset", "--hard", self.base)
                 self.write(path, "changed\n")
                 self.assertEqual(self.profile(self.pull_request()), coverage.Profile.PLATFORM)
 
     def test_ci_and_driver_changes_use_full_profile(self):
-        for path in ["tests/test-probe.py", "tests/fixtures/data.json", ".github/workflows/ci.yml",
+        for path in ["plugins/lean-beam/skills/lean-beam/SKILL.md",
+                     "tests/test-probe.py", "tests/fixtures/data.json", ".github/workflows/ci.yml",
                      "tests/test-beam-fast.sh", "tests/test-beam-slow.sh", "tests/test-beam-install.sh",
                      "tests/test-beam-wrapper.sh", "tests/test-lsp.sh", "tests/test-macos-platform.sh",
                      "tests/test-native-toolchain.py", "tests/test-lake-helper-lifetime.py",

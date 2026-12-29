@@ -129,7 +129,7 @@ handle, including when the recursion is valid in ordinary Lean. Lean checks thes
 their termination when finalizing the enclosing declaration; a tactic fragment has no such step.
 Add valid recursive definitions to the document and sync before probing their use. Command probes
 that elaborate a complete declaration use Lean's normal finalization and termination checks.
-See the skill's [local recursion workflow](../skills/lean-beam/references/lean-run-at-semantics.md#5-introducing-local-recursion-in-a-tactic-probe)
+See the [local recursion workflow](workflow/lean-run-at-semantics.md#5-introducing-local-recursion-in-a-tactic-probe)
 for saved-file validation, version updates, and handle invalidation.
 
 Follow-up handles exist, but they should be treated as pre-stable support APIs rather than as a frozen
@@ -416,7 +416,7 @@ client protocol.
   [SYNC_AND_DIAGNOSTICS.md](SYNC_AND_DIAGNOSTICS.md#development-checkpoints-and-batch-validation).
 - Beam supports non-adversarial development, not independent proof validation or OS isolation.
   Checkpoint readiness can include `sorry` warnings. See
-  [trust and proof confirmation](../skills/lean-beam/references/trust-and-validation.md) for the
+  [trust and proof confirmation](workflow/trust-and-validation.md) for the
   ownership assumptions and separate comparator workflow.
 - After a dependency edit, report it through `update`/`sync`, checkpoint as needed, and refresh affected
   importers before using their results. Before an external rebuild, stop/drop the owning session
@@ -425,7 +425,7 @@ client protocol.
   a rebuild racing the import load can still publish a checkpoint that incremental `lake build`
   accepts, even when its proof fails kernel replay. Restarting the session or refreshing
   affected importers does not repair checkpoints already published. See
-  [external-build recovery](../skills/lean-beam/references/trust-and-validation.md#external-builds-and-retained-state).
+  [external-build recovery](workflow/trust-and-validation.md#external-builds-and-retained-state).
 - Full file-worker crash recovery ([#339](https://github.com/leanprover/lean-beam/issues/339))
   is deferred beyond 0.2.0. Recovery currently depends on an explicit worker-failure reply; a crash
   need not produce one. After an observed failure, use `sync` to reopen the affected file as described
