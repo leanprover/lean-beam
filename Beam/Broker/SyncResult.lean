@@ -126,7 +126,7 @@ private def headOnlyMarkerBytes : Nat := stringJsonContentBytes headOnlyMarker
 Uses a 70/30 head+tail split when budget allows so both opening error headers (`type mismatch`,
 `unsolved goals`) and closing goal targets (`⊢ ...`) survive; falls back to head-only for small
 preview budgets, and returns `none` when even quotes + marker cannot fit. -/
-private def truncateMessageToJsonBytes (maxJsonBytes : Nat) (message : String) :
+def truncateMessageToJsonBytes (maxJsonBytes : Nat) (message : String) :
     Option (String × Bool) :=
   if fitsJsonStringBytes message maxJsonBytes then
     some (message, false)
@@ -286,5 +286,62 @@ def mkSyncFileResult
     }
     readiness := syncResultReadiness readiness
   }
+
+private def normalizeLexicalPath (path : System.FilePath) : System.FilePath :=
+  let normalized := path.normalize
+  let components := normalized.components
+  match components with
+  | [] => normalized
+  | "" :: tail =>
+      -- POSIX absolute path (`/a/b` -> `["", "a", "b"]`, `/` -> `["", ""]`).
+      let stack := tail.foldl (init := ([] : List String)) fun acc seg =>
+        if seg == "." || seg.isEmpty then
+          acc
+        else if seg == ".." then
+          acc.dropLast
+        else
+          acc ++ [seg]
+      if stack.isEmpty then
+        System.mkFilePath ["", ""]
+      else
+        System.mkFilePath ("" :: stack)
+  | head :: tail =>
+      let isDriveRoot := head.endsWith ":" || head.endsWith "\\" || head.endsWith "/"
+      let initStack : List String := if isDriveRoot then [head] else []
+      let rest := if isDriveRoot then tail else components
+      let stack := rest.foldl (init := initStack) fun acc seg =>
+        if seg == "." || seg.isEmpty then
+          acc
+        else if seg == ".." then
+          if isDriveRoot then
+            if acc.length > 1 then acc.dropLast else acc
+          else
+            match acc.getLast? with
+            | some last => if last != ".." then acc.dropLast else acc ++ [seg]
+            | none => acc ++ [seg]
+        else
+          acc ++ [seg]
+      System.mkFilePath stack
+
+/-- Stably partition workspace-local LSP `SymbolInformation` entries before external/library entries
+so downstream response bounds preserve project declarations ahead of imported stdlib matches. -/
+def prioritizeWorkspaceSymbols (root : System.FilePath) (result : Json) : Json :=
+  match result with
+  | .arr items =>
+      let normRoot := normalizeLexicalPath root
+      let isLocal (item : Json) : Bool :=
+        match item.getObjVal? "location" with
+        | .ok loc =>
+            match loc.getObjValAs? String "uri" with
+            | .ok uri =>
+                match System.Uri.fileUriToPath? uri with
+                | some path => Beam.isCanonicalPathWithinRoot normRoot (normalizeLexicalPath path)
+                | none => false
+            | .error _ => false
+        | .error _ => false
+      let (localItems, otherItems) := items.foldl (init := (#[], #[])) fun (loc, oth) item =>
+        if isLocal item then (loc.push item, oth) else (loc, oth.push item)
+      .arr (localItems ++ otherItems)
+  | other => other
 
 end Beam.Broker
