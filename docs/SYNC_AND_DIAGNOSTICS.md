@@ -279,6 +279,16 @@ fresh server. See [toolchain-change recovery](MAINTENANCE.md#changing-the-projec
 
 ## Worker Errors And Document Recovery
 
+A worker can exit during initial elaboration or after a successful sync, with no pending
+client request. Until Lean returns a worker error, `open-files` may still show the last
+completed progress. That entry cannot establish that the worker is alive.
+
+In Lean 4.36–4.38, the language server can queue the next request to a crashed worker
+indefinitely. With [Lean #16337](https://github.com/leanprover/lean4/pull/16337) in the
+4.39 development line, once the server knows the worker crashed it answers that request
+with `workerCrashed`. The client can then recover with a new `sync`. An unresponsive worker
+that is still running is a separate case. See [soft cancellation](STATUS.md#soft-cancellation).
+
 After Beam observes an explicit worker failure, ordinary use of that document returns the recorded
 error without sending another request to Lean:
 

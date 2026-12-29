@@ -182,6 +182,59 @@ def run_ordinary_source_checks(lean_prefix: Path, build_env: dict[str, str]) -> 
     run([sys.executable, "-X", "utf8", REPO / "tests/test-installation-lookup.py"], env=build_env)
 
 
+def check_worker_crash(project, call, *, idle):
+    """A crash with no outstanding client request must not strand the next sync (#339)."""
+    name = "IdleCrash" if idle else "EarlyCrash"
+    path = name + ".lean"
+    trigger = project / (name + ".trigger")
+    exited = project / (name + ".pid")
+    # For sync the background task waits after elaboration. For update the command
+    # itself waits, so the file cannot reach readiness before the worker exits.
+    # Record the PID before exiting so the identical source can recover on reopen.
+    action = "let _ ← IO.asTask (prio := .dedicated) do" if idle else "do"
+    (project / path).write_text(f"""#eval show IO Unit from do
+  let trigger : System.FilePath := {json.dumps(trigger.as_posix(), ensure_ascii=False)}
+  let exited : System.FilePath := {json.dumps(exited.as_posix(), ensure_ascii=False)}
+  unless ← exited.pathExists do
+    {action}
+      for _ in [:1200] do
+        if ← trigger.pathExists then
+          IO.FS.writeFile exited (toString (← IO.Process.getPID))
+          IO.Process.forceExit 3
+        IO.sleep 100
+    pure ()
+""", encoding="utf-8")
+    initial = json.loads(call("sync" if idle else "update", path, timeout=60).stdout)["result"]
+    if idle:
+        assert initial["readiness"]["save_ready"], initial
+    trigger.touch()
+    deadline = time.monotonic() + 60
+    while time.monotonic() < deadline:
+        if exited.exists():
+            pid = exited.read_text().strip()
+            if pid and not watchdog.process_is_running(int(pid)):
+                break
+        time.sleep(0.05)
+    else:
+        raise AssertionError(f"{path}: worker did not exit")
+
+    def current_file():
+        files = json.loads(call("open-files", timeout=30).stdout)["result"]["session"]["files"]
+        return next(f for f in files if f["path"] == path)
+
+    failed = call("sync", path, ok=False, timeout=30)
+    assert failed.returncode != 0, failed
+    error = json.loads(failed.stdout)["error"]
+    assert error["code"] == "workerCrashed", error
+    state = current_file()
+    assert error["data"]["recovery"] == {"kind": "sync", "uri": state["uri"]}, error
+    assert state["worker_error"]["code"] == error["code"] and "document_progress" not in state, state
+    recovered = json.loads(call("sync", path, timeout=60).stdout)["result"]
+    assert recovered["version"] == initial["version"] and recovered["readiness"]["save_ready"], recovered
+    assert "worker_error" not in current_file()
+    call("close", path, timeout=30)
+
+
 def qualify(args, lean_prefix, scratch):
     # The parent captures UTF-8, including unittest failures with non-ASCII fixture names.
     run([sys.executable, "-X", "utf8", REPO / "tests/test-native-provenance.py"])
@@ -521,6 +574,16 @@ def qualify(args, lean_prefix, scratch):
             run([lake, "--no-cache", "build", "nativeCheck"], cwd=project, env=env)
             native = run([project / ".lake" / "build" / "bin" / f"nativeCheck{EXE}"], cwd=project, env=env)
             assert native.stdout.strip() == "2", native
+            # Lean #16337 fixes requests to crashed workers on the 4.39 line.
+            # Older watchdogs can queue the next request indefinitely.
+            sdk = run([relocated / "bin" / f"lean{EXE}", "--short-version"], env=env).stdout
+            if tuple(map(int, sdk.split(".")[:2])) >= (4, 39):
+                for idle in (True, False):
+                    check_worker_crash(project, call, idle=idle)
+                    # Probe the sibling at its original version without reopening it.
+                    sibling = call("run-at", "Demo.lean", str(edited["result"]["version"]),
+                                   tactic_line, "2", "trivial", timeout=30)
+                    assert json.loads(sibling.stdout)["result"]["success"], sibling
             # Same Lean and executable paths, new Beam provenance: attaching must be fenced.
             changed = dict(metadata, payloadHash="replacement-payload")
             provenance.write_text(json.dumps(changed))
