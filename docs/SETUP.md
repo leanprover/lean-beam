@@ -103,33 +103,53 @@ in advance; loopback permission does not provide those downloads. See
 
 ## Use Beam Bundled With Lean
 
-Use the executable inside the project's installed SDK. Replace `SELECTOR` with its elan
-toolchain name. On Linux and macOS, run these commands from the project root.
+If the project's SDK already includes Beam, start with the bundled commands.
+For agent use, [check for the guide](#read-the-guide-from-beam). Some bundled builds
+have working Lean tools but lack `beam_skill` and `lean-beam skill`.
+For the [agent plugin](#agent-plugins-codex-claude-code-and-antigravity), put
+[Elan's Beam proxies](https://github.com/leanprover/elan#beam-commands) (Elan 4.3.0 or newer)
+on the client's `PATH` ahead of any standalone Beam. They live in `$ELAN_HOME/bin`
+(default `~/.elan/bin`). Start Codex or Claude Code in the project. See the
+[Antigravity launch instructions](#agent-plugins-codex-claude-code-and-antigravity) for that client.
+
+On Linux or macOS, check both paths from the project root in the client's environment.
 
 ```bash
-SDK="$(elan run SELECTOR lean --print-prefix)"
-"$SDK/bin/lean-beam" --version
-"$SDK/bin/lean-beam" doctor
+elan which lean-beam-mcp  # server inside the selected SDK
+command -v lean-beam-mcp  # command found on PATH, normally the Elan proxy
 ```
 
-If the SDK lacks the executable, [install standalone Beam](#install-beam-from-this-checkout)
-or choose a distribution that includes it. A bare command can find a different installation
-on PATH. On Windows, use the corresponding `.exe` paths.
+Even older Elan versions can find the SDK binary with `elan which`. For proxy dispatch,
+`command -v` must point to Elan's proxy (normally `~/.elan/bin/lean-beam-mcp`). If it finds
+a standalone server or nothing, check `elan --version` and the client's `PATH` order.
 
-Substitute the same absolute path for `lean-beam` in [project commands](#use-beam-from-a-lean-project),
-including `serve` and `stop`. If the project has a `lean-toolchain` file, it must resolve
-to that same SDK. A different installation is rejected even if its Lean version is identical.
+For direct CLI use, resolve the executable once from that same directory.
 
-For MCP, [register](#mcp-setup) the absolute path to the SDK's `bin/lean-beam-mcp`.
-One bundled server serves projects using its containing Lean installation. To work with another
-toolchain, launch that toolchain's server.
+```bash
+BEAM="$(elan which lean-beam)" && "$BEAM" --version && "$BEAM" doctor
+```
+
+If lookup fails or selects the wrong SDK, check the project's `lean-toolchain`, directory
+overrides and `ELAN_TOOLCHAIN`. Elan makes its selection before Beam sees `--root` or an MCP
+workspace and may download a missing Lean toolchain. Beam itself never builds a missing runtime
+on demand. If the SDK lacks Beam or its guide, [install standalone Beam](#install-beam-from-this-checkout)
+for the project's toolchain. Leave the project pin intact.
+
+Keep the same absolute CLI path for [project commands](#use-beam-from-a-lean-project) from
+`serve` through `stop`. A bundled server stays on its launch SDK. Start a new server from the
+other project to change SDKs. Beam rejects a different Lean installation even if its version
+matches.
+
+For a fixed SDK or without Elan proxies, use the SDK's `bin/lean-beam` directly and
+[register its server manually](#installer-and-manual-mcp-registration) using the absolute
+`bin/lean-beam-mcp` path. On Windows, use the corresponding `.exe` paths.
 
 Update or repair Beam through the containing toolchain's distributor. Release builders use the
 [native toolchain build/install interface](TOOLCHAIN_BUNDLING.md#build-and-install).
 
 ## Install Beam From This Checkout
 
-The current public distribution path starts from a Lean Beam source checkout. To install a specific
+The standalone installer runs from a Lean Beam source checkout. To install a specific
 release, check out that tag first, then run the installer from the checkout root. After installation,
 run the installed commands from the Lean project you want to work on.
 
@@ -698,7 +718,11 @@ exit `0` from static inspection does not establish connectivity or loaded tools.
 ## Read The Guide From Beam
 
 A skill installed in an agent can outlive several Beam installations. Ask the executable you
-will use for its own guide. These commands work without a Lean project or a running session.
+will use for its own guide. To select a standalone CLI, use its absolute wrapper path (normally
+`$HOME/.local/bin/lean-beam`) or put the wrapper directory first on `PATH`. Check with
+`command -v lean-beam`. If an Elan proxy appears first, a bare command selects bundled Beam
+and can fail even with a working standalone installation. Once selected, the executable can
+print the guide without a Lean project or a running session.
 
 ```bash
 lean-beam skill              # print the guide as Markdown
@@ -707,7 +731,7 @@ lean-beam skill profiling    # print a single topic
 lean-beam skill --json       # CLI identity, default_topic, and topics, without the Markdown
 ```
 
-For [bundled Beam](#use-beam-bundled-with-lean), run `"$SDK/bin/lean-beam" skill`.
+For [bundled Beam](#use-beam-bundled-with-lean), run `"$BEAM" skill` using the path resolved above.
 Topics are exact names. Unknown topics and invalid arguments exit nonzero with a diagnostic
 on stderr. The JSON index requires a readable installation identity. Reading a page alone
 does not verify that a workspace can start.
@@ -732,6 +756,10 @@ follow the [toolchain instructions](#use-beam-bundled-with-lean). See
 
 The installed skill tells an agent how to fetch the guide. Installing it is separate from
 installing the native commands or registering MCP, including when Beam comes with Lean.
+
+Before copying the skill, check that `lean-beam skill --list` includes `guide` on your selected
+CLI or that a successful MCP tool listing includes `beam_skill` on your server.
+For older builds, see [Read the guide from Beam](#read-the-guide-from-beam).
 
 Copy the [Lean skill directory](../plugins/lean-beam/skills/lean-beam) from a Beam checkout.
 It contains `SKILL.md` and `agents/openai.yaml`. The CLI and MCP server supply the workflow pages.
@@ -764,13 +792,10 @@ The plugin installs a copy of the Lean skill and registers one local MCP server 
 Lean, download toolchains, build Beam, or run installation hooks. When using the standalone
 installer for this setup, skip agent registration at the prompt.
 
-First use [bundled Beam](#use-beam-bundled-with-lean) or the
-[checkout installer](#install-beam-from-this-checkout). From the Lean project,
-check `lean-beam-mcp --version` in the environment used to start your client. A standalone install
-must have its wrapper directory on that `PATH`. For bundled Beam, Elan `4.3.0+` installs the
-`lean-beam` and `lean-beam-mcp` command proxies; on older Elan releases, add a toolchain's `bin`
-directory to `PATH` (which pins the executable to that SDK) or keep the
-[manual MCP registration](#mcp-setup) below.
+For [bundled Beam](#use-beam-bundled-with-lean), check the Elan proxy and selected SDK as
+described above. For a [standalone install](#install-beam-from-this-checkout), put its wrapper
+directory first on the client's `PATH`. Check `lean-beam-mcp --version` from the Lean project
+in the environment used to launch the client.
 
 The plugin and the running server can come from different revisions. Use `beam_skill` on
 the connected server for the [guide and topics](#read-the-guide-from-beam). If discovery
@@ -823,25 +848,25 @@ Disable or remove an existing manual Beam MCP registration before enabling the p
 any separately installed copy of the Lean skill if you want to avoid duplicate skill listings.
 Uninstalling the plugin leaves the Beam binaries and your Lean projects in place.
 
-In launch tests, Codex CLI `0.177.4` and Claude Code `2.1.349` started the server from the project
-directory and preserved `ELAN_TOOLCHAIN` and `ELAN_HOME` (Codex forwards both via `env_vars` in
-`.codex-plugin/plugin.json`). Claude Code skips the health check for plugin servers in untrusted
-folders. If `claude mcp list` reports `Not checked`, open Claude Code in that project and review the
-trust prompt. Verify the connected `beam_version` result in the project session. Normal `PATH`
-precedence determines which command runs. When that command is an Elan proxy, Elan selects the SDK
-at startup using `ELAN_TOOLCHAIN`, directory overrides, `lean-toolchain`, or its default. Putting a
-specific toolchain's `bin` directory earlier on `PATH` pins the executable to that SDK directly, and
-a local standalone install earlier on `PATH` takes precedence over Elan. Keep each session on its
-selected SDK and restart from the other project to change SDKs; changing the workspace argument on a
-tool call does not switch the running executable.
+In launch tests, Codex CLI `0.180.0` and Claude Code `2.1.358` started the server from the project
+directory. One registration followed each project's `lean-toolchain` through Elan. Both clients
+also preserved `ELAN_TOOLCHAIN` and `ELAN_HOME` (Codex uses `env_vars` in
+`.codex-plugin/plugin.json`). Check for overrides if the selected SDK surprises you.
+Claude Code skips plugin health checks in untrusted folders. If `claude mcp list` reports
+`Not checked`, open the project in Claude Code and review the trust prompt.
 
-In Antigravity CLI `1.5.32`, plugin MCP servers launch from the installed plugin directory
-(`~/.gemini/config/plugins/lean-beam`) rather than the project directory. That works directly with
-a standalone Beam installation on `PATH`, which dispatches each workspace call to its installed
-target runtime. For Elan-bundled Beam, because the plugin directory contains no `lean-toolchain`
-file, Elan selects from `ELAN_TOOLCHAIN` or its default toolchain rather than the user's project
-`lean-toolchain`; when `lean-beam-mcp` resolves through the Elan proxy, set `ELAN_TOOLCHAIN` or use
-the [Antigravity manual MCP registration](#antigravity-agy) for per-project bundled SDK selection.
+**Antigravity CLI `1.5.32`** starts plugin servers in the installed plugin directory
+(`~/.gemini/config/plugins/lean-beam`). Elan cannot see the project's `lean-toolchain` from
+there. Choose one setup.
+
+- **Plugin with Elan** — set `ELAN_TOOLCHAIN` for the client process to the project's toolchain
+  name. This also selects the SDK for `lean` and `lake` in every shell that inherits the variable,
+  even in other projects.
+- **Plugin with standalone Beam** — put the standalone wrapper directory first on the client's
+  `PATH` to serve multiple installed targets.
+- **Manual setup** — disable or uninstall the plugin first. Then copy the
+  [skill directory](#install-the-lean-skill-manually) to `~/.gemini/config/skills/lean-beam`
+  and [register the SDK's absolute server path](#antigravity-agy). This pins only the server.
 
 For Codex and Claude Code, `doctor clients` inspects manual client configuration and skill
 locations and does not inventory installed plugins; use each client's plugin and MCP views. For
@@ -896,13 +921,14 @@ Add `--mcp-toolset core` (for example `./scripts/install-beam.sh --codex-mcp --m
 register the compact 12-tool authoring profile. The default `full` profile has 25 tools. See
 [MCP runtime setup](MCP.md#runtime-setup).
 
-To register either installation manually, use the absolute path to its MCP command:
+For manual registration, replace `/absolute/path/to/lean-beam-mcp` below with one expanded path.
 
-- Checkout installation: `$HOME/.local/bin/lean-beam-mcp`, or your chosen wrapper location.
-- Bundled toolchain: the toolchain's `bin/lean-beam-mcp` (`lean-beam-mcp.exe` on Windows).
+- **Follow the launch project** using the Elan proxy, normally `$HOME/.elan/bin/lean-beam-mcp`.
+  This requires a client that starts the server in the project and passes the Elan environment.
+- **Pin one SDK** using the path from `elan which lean-beam-mcp` in that project, or the SDK's
+  `bin/lean-beam-mcp` directly (`lean-beam-mcp.exe` on Windows).
+- **Use standalone Beam** through `$HOME/.local/bin/lean-beam-mcp` or your chosen wrapper path.
 
-Replace `/absolute/path/to/lean-beam-mcp` below with that path. This lets the client launch the
-matching server independently of its working directory and `PATH`.
 To change how many unfinished tool calls the server admits at once (default 32), append
 `--max-unfinished-requests N` to the registered command; see
 [MCP transport lifetime](MCP.md#transport-lifetime).
@@ -920,7 +946,8 @@ opencode mcp add
 ### Verify The MCP Server
 
 After registering the server, use your client's connected MCP tools to call `beam_version` and
-check the running server's installation identity. Then call `lean_sync` for an existing Lean file.
+check the running server's installation identity. Call `beam_skill` with `{}` to
+[read the guide](#read-the-guide-from-beam), then call `lean_sync` for an existing Lean file.
 Supply the absolute project root in `workspace` and the file path relative to that root,
 as shown below. The project's Lean target must already belong to the installed component set.
 A successful call verifies the configured client, stdio transport, runtime selection, and Lean
@@ -1075,7 +1102,8 @@ MCP stdio (`lean-beam-mcp`) is recommended in Antigravity so agent sessions avoi
 loopback TCP restrictions. With Remote-SSH, install and configure Beam on the host running the
 agent and use an executable path valid on that host.
 
-For manual registration, run `agy mcp add lean-beam -- "/absolute/path/to/lean-beam-mcp"` or edit
+Disable or uninstall the Beam plugin before adding a manual server to avoid duplicate registrations.
+Run `agy mcp add lean-beam -- "/absolute/path/to/lean-beam-mcp"` or edit
 the `lean-beam` entry under `mcpServers` in `~/.gemini/config/mcp_config.json`.
 
 ```json

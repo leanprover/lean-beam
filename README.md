@@ -71,12 +71,16 @@ capabilities and limitations, and [Compatibility](docs/COMPATIBILITY.md) for sup
 
 ## Install and connect your agent
 
-Lean Beam is distributed in two ways:
+If your project's Lean toolchain includes Beam and its [workflow guide](docs/SETUP.md#read-the-guide-from-beam),
+**skip the standalone installer**. With Elan
+4.3.0 or newer, put Elan's proxies first on your client's `PATH` and follow
+[bundled Beam setup](docs/SETUP.md#use-beam-bundled-with-lean). Start Codex or Claude Code
+from the Lean project. [Antigravity needs an explicit SDK selection](docs/SETUP.md#agent-plugins-codex-claude-code-and-antigravity)
+when using the proxies.
 
-- **A Lean toolchain that includes Beam:** follow [bundled Beam setup](docs/SETUP.md#use-beam-bundled-with-lean).
-  Use the commands provided by that toolchain for projects using the same Lean installation.
-- **A standalone installation:** on Linux or macOS, follow [checkout installation](docs/SETUP.md#install-beam-from-this-checkout)
-  with `elan` on `PATH`. The installer offers toolchains, agent skills, and MCP client registration.
+If the SDK lacks Beam or its guide, or you need one server for multiple SDKs, use the
+[standalone installer](docs/SETUP.md#install-beam-from-this-checkout) on Linux or macOS with
+`elan` on `PATH`.
 
 Windows support is [experimental](docs/STATUS.md#distribution). Native builds and CI do not
 establish an official elan Windows distribution path; that distribution is deferred pending the
@@ -86,9 +90,9 @@ Before updating an existing installation, follow [the upgrade guide](docs/MAINTE
 
 For Codex, Claude Code, and Antigravity (`agy`), the
 [agent plugin](docs/SETUP.md#agent-plugins-codex-claude-code-and-antigravity) packages the Lean
-skill and MCP registration together. Install Beam first and put `lean-beam-mcp` on the client's
-`PATH`. If you plan to use the plugin with a standalone install, run `./scripts/install-beam.sh`
-and skip agent setup at the prompt. Register each client only once.
+skill and MCP registration together. Install the plugin once per client and make sure
+`lean-beam-mcp` is on the client's `PATH`. With a standalone install, skip agent setup at the
+installer prompt to avoid duplicate registrations.
 
 Bundled binaries do not install an agent skill. For bundled Beam without a plugin, install the
 [Lean agent skill](docs/SETUP.md#install-the-lean-skill-manually) manually. It tells the agent

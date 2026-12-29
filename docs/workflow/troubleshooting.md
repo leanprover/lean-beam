@@ -55,8 +55,9 @@ For example, Codex documents its
   `lean-beam doctor clients CLIENT --verbose` checks static configuration. Confirm loaded tools,
   policy and approvals in the client.
 
-Missing `skill` or `beam_skill`? Check the SDK's `bin` directory. If Beam is absent,
-`elan run SELECTOR lean-beam` can find a standalone CLI on PATH.
+For bundled Beam, check `elan which lean-beam` or `elan which lean-beam-mcp` from the project.
+The client's launch directory, PATH and Elan overrides may differ. Check the connected server
+with `beam_version`. If the SDK lacks Beam or the guide, report it and keep project pins intact.
 See [setup and toolchain selection](setup-and-recovery.md) for missing targets.
 
 Ask the operator to stop old owners and servers, confirm cleanup, then upgrade Beam and the
