@@ -825,7 +825,7 @@ private def requireConfidentialFeedbackResult
 private def checkModernProtocol : IO Unit := do
   let root ← IO.currentDir
   let state ← Beam.Mcp.Server.ServerState.create
-  let opts : Beam.Mcp.Server.Options := {}
+  let opts : Beam.Mcp.Server.Options := { toolset := .full }
 
   let discoverResp ← handleRpcRequest state opts "server/discover" 100 "server/discover" <|
     some modernParams
@@ -1016,7 +1016,7 @@ private def checkModernProtocol : IO Unit := do
 private def checkServerBasics : IO Unit := do
   let root ← IO.currentDir
   let state ← Beam.Mcp.Server.ServerState.create
-  let opts : Beam.Mcp.Server.Options := {}
+  let opts : Beam.Mcp.Server.Options := { toolset := .full }
 
   let preInitResp ← handleRpcRequest state opts "pre-initialize tools/list rejection" 0 "tools/list"
   discard <| expectRpcErrorCode "pre-initialize tools/list response" (-32600) preInitResp
@@ -1405,6 +1405,7 @@ private def mcpOptionsWithPlugin : IO Beam.Mcp.Server.Options := do
       toolchain := "library fixture", identity := ⟨installation, "library fixture"⟩
     }
     admitRuntime := fun _ _ _ => pure (.ok ())
+    toolset := .full
   }
 
 private def initMcpSession
@@ -1553,6 +1554,7 @@ private def checkDocumentAdmission : IO Unit := do
         toolchain := "admission fixture", identity := ⟨root, "admission fixture"⟩
       }
       admitRuntime := fun _ _ _ => pure (.ok ())
+      toolset := .full
     }
     let notifications : Beam.Mcp.Server.NotificationSink := { send := fun _ _ => pure () }
     initMcpSession state opts notifications
@@ -1849,7 +1851,8 @@ private def checkCoreToolset : IO Unit := do
     require s!"core toolset omits {excluded}" (!hasCoreTool excluded)
 
   let state ← Beam.Mcp.Server.ServerState.create
-  let opts : Beam.Mcp.Server.Options := { toolset := .core }
+  let opts : Beam.Mcp.Server.Options := {}
+  require "default server options select core toolset" (opts.toolset == .core)
   let listResp ← handleRpcRequest state opts "modern core tools/list" 201 "tools/list" <|
     some modernParams
   let listResult ← requireObjVal "modern core tools/list response" "result" listResp

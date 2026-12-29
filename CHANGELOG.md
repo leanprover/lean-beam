@@ -6,6 +6,10 @@ This project keeps a lightweight, reverse-chronological changelog. Dates use `YY
 
 ### Changed
 
+- `lean-beam-mcp` now starts with the 12-tool `core` profile. Existing registrations without
+  arguments also switch on restart. For navigation, proof handles, code action resolution,
+  statistics and feedback, pass `--toolset full` to the server or `--mcp-toolset full` to the
+  installer when registering MCP ([#460](https://github.com/leanprover/lean-beam/pull/460), @ejgallego).
 - Plugin `0.2.3` guides agents to the configured Beam CLI, including standalone wrappers
   and Elan-managed SDKs, and explains how to recover when the guide is missing
   ([#470](https://github.com/leanprover/lean-beam/pull/470), @ejgallego).

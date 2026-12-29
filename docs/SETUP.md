@@ -918,8 +918,8 @@ command without reinstalling, use the manual instructions below.
 ./scripts/install-beam.sh --all-mcp
 ```
 
-Add `--mcp-toolset core` (for example `./scripts/install-beam.sh --codex-mcp --mcp-toolset core`) to
-register the compact 12-tool authoring profile. The default `full` profile has 25 tools. See
+The default registration uses `core`. Add `--mcp-toolset full` to register all tools, for
+example `./scripts/install-beam.sh --codex-mcp --mcp-toolset full`. See
 [MCP runtime setup](MCP.md#runtime-setup).
 
 For manual registration, replace `/absolute/path/to/lean-beam-mcp` below with one expanded path.
@@ -933,9 +933,9 @@ For manual registration, replace `/absolute/path/to/lean-beam-mcp` below with on
 To change how many unfinished tool calls the server admits at once (default 32), append
 `--max-unfinished-requests N` to the registered command; see
 [MCP transport lifetime](MCP.md#transport-lifetime).
-To expose only the compact authoring toolset and reduce per-turn schema
-token overhead in clients that load all tool schemas eagerly, append `--toolset core`; see
-[MCP runtime setup](MCP.md#runtime-setup).
+To keep navigation, handles, code action resolution, statistics and feedback available after
+upgrading, append `--toolset full` to the server command and restart the client. A command
+without a toolset argument follows the selected server's default.
 
 ```bash
 codex mcp add lean-beam -- "/absolute/path/to/lean-beam-mcp"
