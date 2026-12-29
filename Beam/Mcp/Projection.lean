@@ -185,7 +185,6 @@ private def arraySchema (description : String) (items : Json) : Json :=
 private def evidenceInputSchema : Json :=
   Json.mkObj [
     ("type", toJson "object"),
-    ("description", toJson "Evidence entry to copy into a bundle."),
     ("properties", Json.mkObj [
       ("name", Beam.JsonSchema.string "Evidence filename (no path separators)."),
       ("content", anyJsonSchema "Inline JSON or text content."),
@@ -198,9 +197,8 @@ private def evidenceInputSchema : Json :=
 private def workspaceDescriptorSchema : Json :=
   Json.mkObj [
     ("type", toJson "object"),
-    ("description", toJson "Local Lean workspace."),
     ("properties", Json.mkObj [
-      ("root", Beam.JsonSchema.string "Absolute project root path.")
+      ("root", Beam.JsonSchema.string "Absolute local project root.")
     ]),
     ("required", toJson (#["root"] : Array String)),
     ("additionalProperties", toJson false)
@@ -208,18 +206,19 @@ private def workspaceDescriptorSchema : Json :=
 
 open Beam.JsonSchema in
 def feedbackReportInputSchema : Json :=
+  let text := Json.mkObj [("type", toJson "string")]
   inputObject [
     ("workspace", workspaceDescriptorSchema),
-    ("title", string "Report title."),
-    ("summary", string "Issue or feedback summary."),
+    ("title", text),
+    ("summary", text),
     ("reproduction", string "Reproduction steps or commands."),
-    ("expected", string "Expected behavior."),
-    ("actual", string "Observed behavior."),
+    ("expected", text),
+    ("actual", text),
     ("kind", enumString "Triage category." Beam.Feedback.reportKindKeys),
     ("severity", enumString "Triage severity." Beam.Feedback.reportSeverityKeys),
-    ("impact", string "User impact."),
-    ("workaround", string "Workaround."),
-    ("tags", arraySchema "Routing tags." (Json.mkObj [("type", toJson "string")])),
+    ("impact", text),
+    ("workaround", text),
+    ("tags", arraySchema "Routing tags." text),
     ("client_request_id", string "Caller correlation id."),
     ("request", object "Relevant request payload."),
     ("response", object "Relevant response payload."),

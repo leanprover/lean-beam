@@ -130,62 +130,50 @@ def Operation.description (operation : Operation) (syncOperation : String := "th
       (if executesSuppliedLeanText operation then [speculativeCaveat] else [])
 
 private def pathField : String × Json :=
-  ("path", Beam.JsonSchema.string "Path to a .lean file inside the workspace.")
+  ("path", Beam.JsonSchema.string ".lean path within workspace.")
 
 private def versionField : String × Json :=
-  ("version", Beam.JsonSchema.natural "Document version from sync, update, or refresh.")
+  ("version", Beam.JsonSchema.natural "Latest file version from sync/update/refresh.")
 
 private def lineField : String × Json :=
   ("line", Beam.JsonSchema.natural "0-based LSP line.")
 
-private def characterField : String × Json :=
-  ("character", Beam.JsonSchema.natural "0-based UTF-16 LSP character.")
+private def characterField (name : String) : String × Json :=
+  (name, Beam.JsonSchema.natural "0-based UTF-16 column.")
 
 private def rangeStartLineField : String × Json :=
-  ("start_line", Beam.JsonSchema.natural "0-based start line. Pass all four range fields, or omit all for whole file (no code actions).")
-
-private def rangeStartCharacterField : String × Json :=
-  ("start_character", Beam.JsonSchema.natural "0-based UTF-16 start character.")
+  ("start_line", Beam.JsonSchema.natural "0-based. Supply all four range fields or none (whole file, no code actions).")
 
 private def rangeEndLineField : String × Json :=
-  ("end_line", Beam.JsonSchema.natural "0-based end line.")
+  ("end_line", Beam.JsonSchema.natural "0-based.")
 
-private def rangeEndCharacterField : String × Json :=
-  ("end_character", Beam.JsonSchema.natural "0-based UTF-16 end character.")
-
-private def runAtTextField : String × Json :=
-  ("text", Beam.JsonSchema.string "One Lean command or tactic block to run (not multiple top-level commands).")
-
-private def continuationTextField : String × Json :=
-  ("text", Beam.JsonSchema.string "One Lean command or tactic block to continue from the handle.")
+private def textField : String × Json :=
+  ("text", Beam.JsonSchema.string "One Lean command or tactic block.")
 
 private def profileField : String × Json :=
   ("profile", Beam.JsonSchema.bool
-    "Return elapsed_ms, labeled inclusive summary, and spans (spans may overlap or be partial; parse failures return no profile; adds overhead; required on continuations of profiled handles; #guard_msgs unsupported).")
+    "Time execution (adds overhead). Spans can overlap or be partial. No profile on parse failure. Required to continue profiled handles. #guard_msgs unsupported.")
 
 private def handleField : String × Json :=
-  ("handle", Beam.JsonSchema.object "Opaque handle from a prior Beam result.")
-
-private def releaseHandleField : String × Json :=
-  ("handle", Beam.JsonSchema.object "Opaque Beam handle to release.")
+  ("handle", Beam.JsonSchema.object "Opaque handle returned by Beam.")
 
 private def kindsField : String × Json :=
-  ("kinds", Beam.JsonSchema.enumStringArray "Todo kinds to include (omit or [] for all)."
+  ("kinds", Beam.JsonSchema.enumStringArray "Omit or pass [] for all kinds."
     Beam.LSP.Todo.TodoKind.allKeys)
 
 private def includeDeclarationField : String × Json :=
-  ("include_declaration", Beam.JsonSchema.bool "Include declaration location (default true).")
+  ("include_declaration", Beam.JsonSchema.bool "Defaults to true.")
 
 private def workspaceSymbolQueryField : String × Json :=
   ("query", Beam.JsonSchema.string "Workspace symbol search query.")
 
 private def goalsModeField : String × Json :=
-  ("mode", Beam.JsonSchema.enumString "Inspect goals before or after the position."
+  ("mode", Beam.JsonSchema.enumString "Relative to the given position."
     #["before", "after"])
 
 private def diagnosticsField : String × Json :=
   ("diagnostics", Beam.JsonSchema.enumString
-    "Diagnostics for diagnostics.items (bounded, blockers first) and live logs: errors (default) or all (adds warnings/info/hints)."
+    "Bounded items (blockers first) and live logs. Default \"errors\". Use \"all\" for warnings, info and hints."
     #["errors", "all"])
 
 private def codeActionField : String × Json :=
@@ -193,16 +181,16 @@ private def codeActionField : String × Json :=
     "Raw LSP CodeAction (with data) from todo.")
 
 private def positionFields : List (String × Json) :=
-  [pathField, versionField, lineField, characterField]
+  [pathField, versionField, lineField, characterField "character"]
 
 private def rangeFields : List (String × Json) :=
   [
     pathField,
     versionField,
     rangeStartLineField,
-    rangeStartCharacterField,
+    characterField "start_character",
     rangeEndLineField,
-    rangeEndCharacterField
+    characterField "end_character"
   ]
 
 private def documentFields : List (String × Json) :=
@@ -211,7 +199,7 @@ private def documentFields : List (String × Json) :=
 open Beam.JsonSchema in
 def Operation.inputSchema : Operation → Json
   | .runAt | .runAtHandle =>
-      inputObject (positionFields ++ [runAtTextField, profileField]) #["path", "version", "line", "character", "text"]
+      inputObject (positionFields ++ [textField, profileField]) #["path", "version", "line", "character", "text"]
   | .hover | .signatureHelp | .definition =>
       inputObject positionFields #["path", "version", "line", "character"]
   | .references =>
@@ -228,9 +216,9 @@ def Operation.inputSchema : Operation → Json
   | .codeActionResolve =>
       inputObject (documentFields ++ [codeActionField]) #["path", "version", "code_action"]
   | .runWith | .runWithLinear =>
-      inputObject [pathField, handleField, continuationTextField, profileField] #["path", "handle", "text"]
+      inputObject [pathField, handleField, textField, profileField] #["path", "handle", "text"]
   | .release =>
-      inputObject [pathField, releaseHandleField] #["path", "handle"]
+      inputObject [pathField, handleField] #["path", "handle"]
   | .update =>
       inputObject [pathField] #["path"]
   | .sync | .refresh | .save | .closeSave =>
